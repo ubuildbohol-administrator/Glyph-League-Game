@@ -4,6 +4,7 @@ import { sin, cos, clamp, PI, TAU, CX, CY } from '../../engine/math.js';
 import { lathe, tube, blade, join, mesh, curve, taper, rotX, rotY, rotZ, about, add, rgb, render, flame, skin } from './mesh.js';
 import { ATLAS } from '../paint.js';
 import { GAIT, stride } from './impact.js';
+import { rimLight } from './lighting.js';
 
 // A ball from the top down; sz flattens it front to back.
 const ball = (r, cy, s, color, sz = 1, glow) => lathe(curve(6, q => [sin(q * PI) * r, cy + cos(q * PI) * r]), s, color, sz, glow);
@@ -255,13 +256,15 @@ const SCALE = { fast: 1.05, splitter: 1.45, shard: 1.45, evolver: 1.25, basic: 1
 const SKIN = { basic: 1, fast: 2, tank: 3, titan: 3, splitter: 4, shard: 4, evolver: 5, miniboss: 6, boss: 7 };
 const cache = new Map(),
   skins = new Map();
+// Spreads new walkers' redraws across frames so no frame redraws them all at once.
+let stagger = 0;
 
 /* Draws u's model with its feet on the floor below (x, y), w pixels per unit.
    o: tilt (lean in radians), roll (knocked-over corpses, about the feet), flash, char, alpha, shadow,
    bake (a live walker: its model may be kept as a bitmap and reused for a frame or two at lower detail). */
 export function drawMonster(p, u, x, y, w, o = {}) {
-  // Lower detail redraws the 3D pose every 2nd or 3rd frame; position still moves every frame.
-  const hold = o.bake && !p.opts.low ? [3, 2, 1][p.detail ?? 2] : 1,
+  // The 3D pose is redrawn every 2nd frame (every 3rd at Smooth); position still moves every frame.
+  const hold = o.bake && !p.opts.low ? [3, 2, 2][p.detail ?? 2] : 1,
     b = u.baked;
   // Counted in frames, so a slow device reuses just as often; a long gap (pause, tab switch) redraws.
   if (hold > 1 && b && b.hold === hold && !o.flash && !b.flash && ++b.uses < hold && Math.abs(p.clock - b.clock) < .15 && Math.abs(b.w - w) < w * .02) {
@@ -296,10 +299,11 @@ function bake(p, u, x, y, w, o, hold) {
   let look;
   try {
     look = model(p, u, x, y, w, o, true);
+    if (p.detail) rimLight(g, x, y, w * (SCALE[u.type] || 1.2), CX - u.x, CY - u.y);
   } finally {
     p.c = main;
   }
-  Object.assign(b, { uses: 0, hold, clock: p.clock, flash: o.flash || 0, w, x, y, ox, oy, W: b.canvas.width / k, H: b.canvas.height / k, at: look.at, look });
+  Object.assign(b, { uses: b.hold ? 0 : stagger++ % hold, hold, clock: p.clock, flash: o.flash || 0, w, x, y, ox, oy, W: b.canvas.width / k, H: b.canvas.height / k, at: look.at, look });
   main.drawImage(b.canvas, x - ox, y - oy, b.W, b.H);
   glint(p, look, 0, 0);
   return look.at;

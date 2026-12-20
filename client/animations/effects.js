@@ -5,6 +5,7 @@ import { dissolver, bars } from './dissolve.js';
 import { away, launch, spill, corpse, fall, step, drawStains, drawAirborne, stain, puff, sounding } from './impact.js';
 import { lightning, freeze, gale, nova, ripple, stepSpells, drawSpellsFloor, drawSpellsAir, groundDistance, NOVA_SPEED } from './spells.js';
 import { erupt } from './burrow.js';
+import { flare } from './lighting.js';
 
 /* Combat events fan out into audio, transient lights and simulated debris.
    The visual random stream never changes future words or enemy spawns. */
@@ -149,12 +150,15 @@ export class BattleFX extends Painter {
         s.cue('boss');
         break;
       case 'windup':
+        // A fresh attack: nothing thrown yet, and meteors fall on new spots.
+        Object.assign(data, { thrown: 0, landed: 0, seed: Math.random() * 6.28 });
         this.shake = Math.max(this.shake, 3);
         this.say(ATTACKS.find(a => a.kind === data.attack).name + '!  Type  ' + data.word.toUpperCase() + '  to dodge', RED, 1.6);
         s.cue('boss');
         break;
       case 'dodge':
-        // The mage slips the blow and the demon reels from the counterspell.
+        // The mage turns the attack aside and the demon reels from the counterspell.
+        this.deflect?.(data);
         data.stagger = 1;
         this.toast = null; // The hint named the word just typed.
         this.shake = Math.max(this.shake, 5);
@@ -179,11 +183,13 @@ export class BattleFX extends Painter {
           num: '−' + bars(data.lost) + ' HP'
         });
         if (data.u.anchored) {
-          // The blow lands: fists crash down, fire pours over the mage or claws rake through.
+          // The fire lands on the mage: a fireball, the tide washing over or the great meteor.
           data.u.swing = 1;
+          if (this.detail) this.emit('flare', CX, CY - 20, '#ff6a14', .5, { radius: 480 });
+          data.u.last = null;
           this.shake = 14 + data.lost * 4;
-          if (data.u.attack === 'slam') this.emit('ring', CX, CY, RED, .6, { radius: 320 });
-          this.burst(CX, CY, data.u.attack === 'breath' ? '#ff6a14' : RED, 70, 1.4);
+          if (data.u.attack !== 'volley') this.emit('ring', CX, CY, '#ff6a14', .6, { radius: 320 });
+          this.burst(CX, CY, '#ff6a14', 70, 1.4);
           s.cue('erupt');
           this.say('Type the attack word before it lands to dodge', RED, 1.6);
         } else this.say('Hit the guardian to interrupt its attack', RED, 1.4);
@@ -301,6 +307,8 @@ export class BattleFX extends Painter {
           });
           this.say(SKILLS[data].title, col, 1.16);
           s.cue('skill', data);
+          // A streak of light across the arena above the mage, kept clear of the mage itself.
+          if (this.detail) this.emit('flare', CX, CY - 120, col, .6, { radius: data === 4 ? 700 : 480 });
           if (data === 0) {
             this.hop = 0;
             this.flash = .2;
@@ -434,6 +442,7 @@ export class BattleFX extends Painter {
     const dir = away(u),
       big = u.guardian;
     this.emit('hit', u.x, u.y - 7, u.color, .3);
+    if (this.detail) this.emit('flare', u.x, u.y - 7, u.color, kill ? .45 : .28, { radius: kill ? (big ? 420 : 300) : 200 });
     this.burst(u.x, u.y - 7, u.color, kill ? 0 : 12, .8);
     spill(this, u, dir, kill ? big ? 3 : 1.6 : big ? .9 : .7);
     this.shake = Math.max(this.shake, kill ? big ? 13 : 6.5 : big ? 5 : 4);
@@ -539,6 +548,8 @@ export class BattleFX extends Painter {
           this.star(x + cos(a) * (w + 9), h, 7 * fade, '#fffada', t);
         }
         this.glow(x, y, 160, col, .85, .28);
+      } else if (kind === 'flare') {
+        flare(this, x, y, col, fade * fade, f.radius * (1 + t * .5));
       } else if (kind === 'hit') {
         this.alpha(fade);
         this.glow(x, y, 164 * ease(t * 3), col, .9);

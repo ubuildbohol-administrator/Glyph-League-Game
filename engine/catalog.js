@@ -243,8 +243,9 @@ const WAVES = [
 for (const [i, guardHP, pace] of [[2, 8, .7], [5, 10, .47], [8, 12, .44]]) Object.assign(WAVES[i], { intro: 1.2, guardHP, colossus: { pace } });
 // The colossus's attacks: seconds to land at pace 1, word length against the stage's guardian words, base damage.
 export const ATTACKS = [
-  { kind: 'claw', name: 'Rending Claw', time: 2.6, len: -5, hurt: 1 },
-  { kind: 'breath', name: 'Hellfire Breath', time: 3.3, len: -3, hurt: 1.5 },
-  { kind: 'slam', name: 'Cataclysm', time: 4, len: -1, hurt: 2.25 }
+  // Ranged: the shots are cast for the first 40% of the time, then fly at the mage until they land.
+  { kind: 'volley', name: 'Hellfire Volley', time: 3, len: -5, hurt: 1 },
+  { kind: 'tide', name: 'Inferno Tide', time: 3.6, len: -3, hurt: 1.5 },
+  { kind: 'meteor', name: 'Meteor Rain', time: 4.2, len: -1, hurt: 2.25 }
 ];
 export { STAGES, WAVES, TYPES, SKILLS, RELICS, MODES, relicsFor };

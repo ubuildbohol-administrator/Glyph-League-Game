@@ -96,9 +96,10 @@ export function drawColossus(p, u, death = 0) {
     stag = clamp(u.stagger || 0),
     swing = clamp(u.swing || 0),
     flash = clamp((u.fxFlash || 0) / .17);
-  const slam = att === 'slam' ? ch : 0,
-    claw = att === 'claw' ? ch : 0,
-    breath = att === 'breath' ? ch : 0;
+  // Meteor Rain raises both arms to the sky, Inferno Tide draws a claw back to sweep, Hellfire Volley opens the jaw.
+  const slam = att === 'meteor' ? ch : 0,
+    claw = att === 'tide' ? ch : 0,
+    breath = att === 'volley' ? ch : 0;
   // It trembles as a blow builds and shakes with fury once enraged.
   const quake = (Math.max(0, ch - .6) * 8 + rage * 1.5) * sin(t * 53);
   const ox = u.x + (u.fxp || 0) * (u.fxdx || 0) + quake,

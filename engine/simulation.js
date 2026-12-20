@@ -459,9 +459,9 @@ export class Run {
           }
         }
         if (u.anchored) {
-          // It prowls along the rim and stoops toward the mage to slam.
+          // It prowls along the rim and attacks from there.
           u.a = -Math.PI / 2 + .3 * sin(u.walk * .5 + u.phase);
-          u.r = 1 - (u.attack === 'slam' ? .16 * u.channel : 0);
+          u.r = 1;
           u.kick = 0;
           this.point(u);
           continue;

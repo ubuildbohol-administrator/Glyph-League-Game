@@ -242,6 +242,17 @@ export class Orchestra {
         this.grit(.8, .13, .03, 1600, 24);
         this.growl(92, .8, .2, .1);
         break;
+      case 'launch':
+        // Fire tears loose from the demon: a roaring whoosh over a low growl.
+        this.hiss('bandpass', 260, 1700, .55, .32, 0, .04, 1.1);
+        this.growl(78, .6, .16, .02);
+        break;
+      case 'impact':
+        // A fireball or meteor strikes stone.
+        this.thump(88, 30, .32, .4);
+        this.hiss('lowpass', 1500, 140, .35, .26, 0, .002);
+        this.grit(.3, .08, 0, 1400, 10);
+        break;
       case 'zap':
         this.note(2300, .07, .05, 'square', 0, 800);
         this.hiss('highpass', 5200, 5200, .05, .09, 0, .001);

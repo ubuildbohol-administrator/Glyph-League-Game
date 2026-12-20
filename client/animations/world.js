@@ -8,7 +8,14 @@ import { drawTunnel, drawWorm, heading } from './burrow.js';
 import { crackle, aegis } from './spells.js';
 import { drawMonster } from './monsters.js';
 import { drawColossus } from './colossus.js';
+import { flame } from './mesh.js';
+import { godRays, bokeh, flare } from './lighting.js';
 import { terrain, telegraph } from './terrain.js';
+
+// Boss attacks: the share of the wind-up spent casting, how many meteors fall, and how much of it each one falls for.
+const LAUNCH = .4,
+  METEORS = 7,
+  FALL = .34;
 export class Arena extends BattleFX {
   drawStage(scale = 1) {
     const c = this.c,
@@ -43,6 +50,7 @@ export class Arena extends BattleFX {
     if (r.ice > 0) this.rect(0, 0, 1600, 900, '#4069bb35');
     if (lv === 2) this.glow(1070 + sin(t * .3) * 400, 841, 483, '#7e2bf3', .28);
     this.ambient(t, lv);
+    godRays(this, t, lv);
     this.glow(CX, CY + 21, 250, '#29ddef', .34, .51);
     this.fade(.51 + .13 * sin(t * 2), () => this.seal(CX, CY + 22, 120 + sin(t * 2) * 4, .55, t * .18, MINT));
     for (let i = 0; i < Math.min(2, r.level); i++) {
@@ -90,6 +98,7 @@ export class Arena extends BattleFX {
     for (let b of bodies) if (b.y >= CY) draw(b);
     this.drawEffects(false);
     this.eclipse();
+    bokeh(this, t, lv);
     if (this.skillLight) this.glow(CX, CY, 580, this.heroCol, this.skillLight * .93);
     if (this.flash && !this.opts.low) this.fade(this.flash * .48, () => this.rect(-20, -20, 1640, 940, this.heroCol));
     if (this.hurt || r.hp <= 3) {
@@ -103,57 +112,178 @@ export class Arena extends BattleFX {
     this.end();
   }
 
-  // The colossus's attack as it winds up: where the blow will land and how long is left to type the dodge word.
+  // The colossus's ranged attack: it casts for the first part, then its fire flies at the mage until the word is typed
+  // or it lands. Whatever is still in the air when the word lands veers off and bursts beside the mage.
   eclipse() {
     const r = this.run,
       t = this.clock,
-      c = this.c,
       boss = r.boss;
+    this.strays = (this.strays || []).filter(s => {
+      const e = (t - s.t0) / s.d;
+      if (s.tide) {
+        // The tide parts around the mage and gutters out.
+        if (e < 1) this.fireWall(s.x0, s.y0, s.R + 240 * e, s.fire, 1 - e, true);
+        return e < 1;
+      }
+      if (e >= 1) {
+        this.burst(s.x1, s.y1, s.fire, 26, 1);
+        if (this.detail) this.emit('flare', s.x1, s.y1, s.fire, .35, { radius: 240 });
+        this.shake = Math.max(this.shake, 4);
+        this.sound.cue('impact');
+        return false;
+      }
+      const at = e => [s.x0 + (s.x1 - s.x0) * ease(e), s.y0 + (s.y1 - s.y0) * ease(e) - sin(e * PI) * s.lift];
+      this.fireball(...at(e), ...at(Math.max(0, e - .12)), s.size, s.fire);
+      return true;
+    });
     if (!boss?.live || !boss.fx3d || !boss.attack) return;
     const k = clamp(boss.channel),
       left = 1 - k,
-      col = boss.enraged ? '#ff2a3a' : '#ff5a1a';
-    if (boss.attack === 'slam') {
-      // A ring of fissures closes on the mage where the fists will fall.
-      const R = 70 + 250 * left;
-      this.fade(.3 + .6 * k, () => this.oval(CX, CY + 20, R, R * .45, col, 3 + 6 * k));
-      for (let i = 0; i < 10; i++) {
-        const a = i * TAU / 10 + .3;
-        this.fade(k * (.6 + .4 * sin(t * 20 + i)), () => this.line([CX + cos(a) * 70, CY + 20 + sin(a) * 31, CX + cos(a) * R, CY + 20 + sin(a) * R * .45], col, 2 + 2 * k));
+      kind = boss.attack,
+      fire = boss.enraged ? '#ff3b2a' : '#ff6a14',
+      gather = Math.min(1, k / LAUNCH),
+      f = clamp((k - LAUNCH) / (1 - LAUNCH)),
+      [mx, my] = boss.fx3d.mouth;
+    boss.last = kind;
+    boss.lastK = k;
+    if (f > 0 && !boss.thrown) {
+      boss.thrown = 1;
+      this.shake = Math.max(this.shake, 5);
+      this.sound.cue('launch');
+    }
+    if (kind === 'volley') {
+      // Sparks pour into the jaw, then five fireballs arc across the arena.
+      for (let i = 0; i < 12 && k < LAUNCH; i++) {
+        const q = 1 - (k * 3 + i / 12) % 1,
+          a = i * 2.4;
+        this.glow(mx + cos(a) * 150 * q, my + sin(a) * 90 * q, 6, '#ffd08a', gather * (1 - q * .5));
       }
-    } else if (boss.attack === 'breath') {
-      // Fire gathers in the jaw while a cone of heat settles over the mage.
-      const [mx, my] = boss.fx3d.mouth,
-        spread = 70 + 110 * k;
-      c.save();
-      c.globalCompositeOperation = 'lighter';
-      const g = c.createLinearGradient(mx, my, CX, CY);
-      g.addColorStop(0, 'rgba(255,120,30,' + .35 * k + ')');
-      g.addColorStop(1, 'rgba(255,60,20,' + .12 * k + ')');
-      c.fillStyle = g;
-      c.beginPath();
-      c.moveTo(mx - 12, my);
-      c.lineTo(CX - spread, CY + 50);
-      c.lineTo(CX + spread, CY + 50);
-      c.lineTo(mx + 12, my);
-      c.fill();
-      c.restore();
-      this.glow(mx, my, 30 + 100 * k, '#ff7a1a', .5 + .5 * k);
-      for (let i = 0; i < 12; i++) {
-        const f = (t * 1.4 + i / 12) % 1;
-        this.glow(mx + sin(i * 2.7) * 120 * (1 - f), my + 60 * (1 - f), 5, '#ffd08a', f * k);
-      }
+      this.glow(mx, my, 24 + 70 * gather * (1 - f), fire, .9);
+    } else if (kind === 'tide') {
+      // Fire pools at its feet, then two walls of flame roll out across the arena toward the mage.
+      this.glow(boss.x, boss.y + 30, 80 + 160 * gather, fire, .55 * (1 - f * .6));
+      for (const lag of [0, .22]) if (f > lag) this.fireWall(boss.x, boss.y, 614 * (f - lag) / (1 - lag * .2), fire, lag ? .6 : 1);
     } else {
-      // Three claw marks rake across the mage, drawn further the closer the strike.
-      for (let j = -1; j <= 1; j++) {
-        const x0 = CX - 110 + j * 40,
-          y0 = CY - 130;
-        this.fade(.3 + .7 * k, () => this.line([x0, y0, x0 + 220 * k, y0 + 210 * k], col, 4 + 4 * k));
+      // The sky over the arena glows red, every landing spot is marked, and the meteors fall one after another;
+      // the last and largest falls on the mage.
+      this.glow(CX + 260, -60, 520, fire, .35 * gather);
+      for (let i = 0; i < METEORS; i++) {
+        const [x, y] = this.crater(boss, i),
+          land = LAUNCH + (i + 1) / METEORS * (1 - LAUNCH);
+        if (k < land) {
+          const near = clamp(1 - (land - k) / FALL);
+          this.oval(x, y, 46 + 16 * (i === METEORS - 1), 20, RED, 2 + 3 * near);
+          this.fade(near * .5, () => this.oval(x, y, 46 * near, 20 * near, RED));
+        } else this.fade(.8, () => this.oval(x, y, 50, 22, '#140606'));
+      }
+      let landed = 0;
+      while (landed < METEORS - 1 && k >= LAUNCH + (landed + 1) / METEORS * (1 - LAUNCH)) landed++;
+      for (; (boss.landed || 0) < landed; boss.landed = (boss.landed || 0) + 1) {
+        const [x, y] = this.crater(boss, boss.landed || 0);
+        this.burst(x, y, fire, 34, 1.1);
+        if (this.detail) this.emit('flare', x, y, fire, .4, { radius: 300 });
+        this.emit('ring', x, y, fire, .4, { radius: 90 });
+        this.shake = Math.max(this.shake, 6);
+        this.sound.cue('impact');
       }
     }
-    // The countdown: a ring at the mage's feet drains as the blow approaches.
+    for (const m of this.missiles(boss, kind, k)) {
+      // Each shot lights the floor below it more strongly as it comes down.
+      this.glow(m.x, m.gy, m.size * 6, fire, .2 + .7 * m.near, .42);
+      this.fireball(m.x, m.y, m.px, m.py, m.size, fire);
+    }
+    // The mage is lit by the approaching fire.
+    if (f > .5) this.glow(CX, CY - 20, 200, fire, .5 * (f - .5) * 2);
+    // The countdown: a ring at the mage's feet drains as the attack closes in.
     this.oval(CX, CY + 20, 120, 54, '#0000007a', 7);
     this.oval(CX, CY + 20, 120, 54, left > .35 ? GOLD : RED, 5, -PI / 2, -PI / 2 + TAU * left);
+  }
+
+  // Where a meteor of this attack lands: scattered around the mage, the last one on the mage.
+  crater(boss, i) {
+    if (i === METEORS - 1) return [CX, CY + 10];
+    const a = i * 2.4 + (boss.seed || 0),
+      d = 170 + (i % 3) * 60;
+    return [CX + cos(a) * d, CY + 10 + sin(a) * d * .45];
+  }
+
+  // The shots of an attack still in the air at channel k, with a point behind each for its trail.
+  missiles(boss, kind, k) {
+    const out = [],
+      [mx, my] = boss.fx3d.mouth;
+    if (kind === 'volley') {
+      for (let i = 0; i < 5; i++) {
+        // They fan out wide over the arena and curve back in onto the mage.
+        const at = f => [mx + (CX + (i - 2) * 24 - mx) * f + (i - 2) * 230 * sin(f * PI), my + (CY - 30 - my) * f - sin(f * PI) * (110 + 50 * (i % 2))],
+          f = (k - LAUNCH - i * .06) / .36;
+        if (f > 0 && f < 1) {
+          const [x, y] = at(f),
+            [px, py] = at(Math.max(0, f - .22));
+          out.push({ x, y, px, py, size: 22, gy: my + 60 + (CY + 30 - my - 60) * f, near: f });
+        }
+      }
+    } else if (kind === 'meteor') {
+      for (let i = 0; i < METEORS; i++) {
+        const [tx, ty] = this.crater(boss, i),
+          f = 1 - (LAUNCH + (i + 1) / METEORS * (1 - LAUNCH) - k) / FALL,
+          at = f => [tx + 260 * (1 - f), ty - 560 * (1 - f)];
+        if (f > 0 && f < 1) {
+          const [x, y] = at(f),
+            [px, py] = at(Math.max(0, f - .3));
+          out.push({ x, y, px, py, size: i === METEORS - 1 ? 46 : 28, gy: ty, near: f });
+        }
+      }
+    }
+    return out;
+  }
+
+  // The dodge word lands: each shot still in the air veers off and bursts beside the mage.
+  deflect(boss) {
+    const kind = boss.last,
+      k = boss.lastK ?? 0,
+      fire = boss.enraged ? '#ff3b2a' : '#ff6a14';
+    boss.last = null;
+    if (!kind || !boss.fx3d || k <= LAUNCH) return;
+    this.strays ||= [];
+    if (kind === 'tide') {
+      this.strays.push({ tide: true, x0: boss.x, y0: boss.y, R: 614 * clamp((k - LAUNCH) / (1 - LAUNCH)), fire, t0: this.clock, d: .7 });
+      return;
+    }
+    this.missiles(boss, kind, k).forEach((m, i) => {
+      const side = m.x < CX || (m.x === CX && i % 2) ? -1 : 1;
+      this.strays.push({ x0: m.x, y0: m.y, x1: CX + side * (150 + 50 * (i % 3)), y1: CY + 40 + 24 * (i % 2), lift: 50, size: m.size, fire, t0: this.clock, d: .38 + .06 * i });
+    });
+  }
+
+  // A fireball streaking from (px, py) to (x, y): a tapering trail, a burning halo and a white-hot core.
+  fireball(x, y, px, py, size, fire) {
+    const c = this.c,
+      g = c.createLinearGradient(px, py, x, y);
+    g.addColorStop(0, fire + '00');
+    g.addColorStop(1, fire);
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    c.strokeStyle = g;
+    c.lineCap = 'round';
+    c.lineWidth = size * 1.2;
+    c.beginPath();
+    c.moveTo(px, py);
+    c.lineTo(x, y);
+    c.stroke();
+    c.restore();
+    this.glow(x, y, size * 2.6, fire, .9);
+    this.glow(x, y, size * (.9 + .1 * sin(this.clock * 40)), '#fff1c4', 1);
+  }
+
+  // A rolling wall of flame: the near half of a ring of radius R around (x, y). With gap it parts in front of the mage.
+  fireWall(x, y, R, fire, k, gap = false) {
+    const n = this.opts.low ? 10 : 20;
+    this.fade(.5 * k, () => this.oval(x, y, R, R * .456, fire, 12, 0, PI));
+    for (let j = 0; j < n; j++) {
+      const a = PI * (j + .5) / n;
+      if (gap && Math.abs(a - PI / 2) < .35) continue;
+      this.fade(k, () => flame(this, x + cos(a) * R, y + sin(a) * R * .456, 26 + 9 * sin(this.clock * 7 + j), this.clock + j, fire));
+    }
   }
 
   hero() {
@@ -202,6 +332,12 @@ export class Arena extends BattleFX {
       sy = y + gy;
     this.glow(sx, sy, 45 + sin(t * 6) * 7 + (r.input ? 27 : 0), col, .84);
     this.star(sx, sy, r.input ? 18 : 10, WHITE, t * .9);
+    // The wand tip flares like a light through a lens and throws its light on the floor, brightest as a spell leaves it.
+    if (this.detail) {
+      const burn = .3 + (r.input ? .25 : 0) + Math.min(1, this.casting * 3) * .6;
+      flare(this, sx, sy, col, burn * (.9 + .1 * sin(t * 9)), 150 + 90 * burn);
+      this.glow(sx, CY + 24, 120 + 80 * burn, col, .18 * burn, .4);
+    }
     for (let i = 0; i < 5; i++) {
       let a = t * 2.24 + i * TAU / 5;
       this.star(sx + cos(a) * 21, sy + 9 * sin(a), i % 2 === 0 ? 3 : 2, WHITE, a);
