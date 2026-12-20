@@ -1,12 +1,12 @@
 import { guardianAura } from './guardians.js';
 import { sin, cos, clamp, ease, PI, TAU, CX, CY } from '../../engine/math.js';
 import { STAGES, WAVES } from '../../engine/catalog.js';
-import { MINT, IVORY, RED, WHITE } from '../paint.js';
+import { MINT, IVORY, RED, WHITE, GOLD } from '../paint.js';
 import { BattleFX } from './effects.js';
 import { wound, drawCorpse, GAIT, stride } from './impact.js';
 import { drawTunnel, drawWorm, heading } from './burrow.js';
 import { crackle, aegis } from './spells.js';
-import { castShadow } from './dissolve.js';
+import { drawMonster } from './monsters.js';
 import { drawColossus } from './colossus.js';
 import { terrain, telegraph } from './terrain.js';
 export class Arena extends BattleFX {
@@ -103,50 +103,57 @@ export class Arena extends BattleFX {
     this.end();
   }
 
-  // The colossus's drain beam, and its eclipse: dark everywhere but a pool of light around the mage.
+  // The colossus's attack as it winds up: where the blow will land and how long is left to type the dodge word.
   eclipse() {
     const r = this.run,
       t = this.clock,
       c = this.c,
       boss = r.boss;
-    if (!boss?.live || !boss.fx3d) return;
-    const [mx, my] = boss.fx3d.mouth;
-    if (boss.channel > .3 && r.ice <= 0) {
-      const k = (boss.channel - .3) / .7,
-        col = boss.enraged ? '#ff2a3a' : boss.color;
-      const pts = [];
-      for (let i = 0; i <= 12; i++) {
-        const f = i / 12,
-          wob = sin(f * PI) * (9 + 14 * k) * sin(t * 37 + i * 2.1);
-        pts.push(mx + (CX - mx) * f + wob, my + (CY - 30 - my) * f);
+    if (!boss?.live || !boss.fx3d || !boss.attack) return;
+    const k = clamp(boss.channel),
+      left = 1 - k,
+      col = boss.enraged ? '#ff2a3a' : '#ff5a1a';
+    if (boss.attack === 'slam') {
+      // A ring of fissures closes on the mage where the fists will fall.
+      const R = 70 + 250 * left;
+      this.fade(.3 + .6 * k, () => this.oval(CX, CY + 20, R, R * .45, col, 3 + 6 * k));
+      for (let i = 0; i < 10; i++) {
+        const a = i * TAU / 10 + .3;
+        this.fade(k * (.6 + .4 * sin(t * 20 + i)), () => this.line([CX + cos(a) * 70, CY + 20 + sin(a) * 31, CX + cos(a) * R, CY + 20 + sin(a) * R * .45], col, 2 + 2 * k));
       }
-      this.fade(k, () => {
-        this.glow(CX, CY - 30, 70 + 60 * k, col, .5);
-        this.line(pts, col, 4 + 10 * k);
-        this.line(pts, WHITE, 1.5 + 2 * k);
-        // Light is pulled out of the mage and up into the jaw.
-        for (let i = 0; i < 10; i++) {
-          const f = (t * .9 + i / 10) % 1;
-          this.star(CX + (mx - CX) * f + sin(i * 3 + t * 5) * 10, CY - 30 + (my - CY + 30) * f, 4 + 3 * k, IVORY, t * 3 + i);
-        }
-      });
-    }
-    if (r.dark > 0) {
-      const span = WAVES[r.level].swarm?.dark || 1,
-        f = Math.min(1, r.dark * 2, (span - r.dark) * 2);
+    } else if (boss.attack === 'breath') {
+      // Fire gathers in the jaw while a cone of heat settles over the mage.
+      const [mx, my] = boss.fx3d.mouth,
+        spread = 70 + 110 * k;
       c.save();
-      c.translate(CX, CY);
-      c.scale(1, 154 / 338);
-      const g = c.createRadialGradient(0, 0, 285, 0, 0, 350);
-      g.addColorStop(0, 'rgba(2,0,8,0)');
-      g.addColorStop(1, 'rgba(2,0,8,' + .94 * f + ')');
+      c.globalCompositeOperation = 'lighter';
+      const g = c.createLinearGradient(mx, my, CX, CY);
+      g.addColorStop(0, 'rgba(255,120,30,' + .35 * k + ')');
+      g.addColorStop(1, 'rgba(255,60,20,' + .12 * k + ')');
       c.fillStyle = g;
-      c.fillRect(-2400, -4000, 4800, 8000);
+      c.beginPath();
+      c.moveTo(mx - 12, my);
+      c.lineTo(CX - spread, CY + 50);
+      c.lineTo(CX + spread, CY + 50);
+      c.lineTo(mx + 12, my);
+      c.fill();
       c.restore();
-      this.fade(f * (.45 + .15 * sin(t * 4)), () => this.oval(CX, CY, 338, 154, '#fff1c4', 1.6));
-      // Its eyes still burn through the dark.
-      for (const [x, y] of boss.fx3d.eyes) this.glow(x, y, 26, boss.enraged ? '#ff2236' : '#fff1c4', f);
+      this.glow(mx, my, 30 + 100 * k, '#ff7a1a', .5 + .5 * k);
+      for (let i = 0; i < 12; i++) {
+        const f = (t * 1.4 + i / 12) % 1;
+        this.glow(mx + sin(i * 2.7) * 120 * (1 - f), my + 60 * (1 - f), 5, '#ffd08a', f * k);
+      }
+    } else {
+      // Three claw marks rake across the mage, drawn further the closer the strike.
+      for (let j = -1; j <= 1; j++) {
+        const x0 = CX - 110 + j * 40,
+          y0 = CY - 130;
+        this.fade(.3 + .7 * k, () => this.line([x0, y0, x0 + 220 * k, y0 + 210 * k], col, 4 + 4 * k));
+      }
     }
+    // The countdown: a ring at the mage's feet drains as the blow approaches.
+    this.oval(CX, CY + 20, 120, 54, '#0000007a', 7);
+    this.oval(CX, CY + 20, 120, 54, left > .35 ? GOLD : RED, 5, -PI / 2, -PI / 2 + TAU * left);
   }
 
   hero() {
@@ -243,7 +250,6 @@ export class Arena extends BattleFX {
         }
       });
     }
-    castShadow(this, u, w * grow, u.x, y);
     this.oval(u.x, u.y + w * .4, w * .42, w * .103, '#0008198c');
     this.glow(u.x, u.y, w * 1.13, col, focus ? .59 : .36);
     this.glow(u.x, u.y + w * .39, w * .75, col, .43, .28);
@@ -284,10 +290,9 @@ export class Arena extends BattleFX {
       }
     }
     guardianAura(this, u, w);
-    if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear);else this.sprite(u.sprite, 0, 0, w, u.x > CX, tilt);
+    if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear, clamp((u.fxFlash || 0) / .17));else drawMonster(this, u, 0, 0, w, { tilt, flash: clamp((u.fxFlash || 0) / .17) });
     if (hurt) this.glow(0, w * .12, w * .5, '#ff1a2e', .1 + .12 * hurt * (.6 + .4 * sin(this.clock * 6)));
     if (u.fxFlash > 0) {
-      if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear, clamp(u.fxFlash / .17));else this.whiteSprite(u.sprite, 0, 0, w, u.x > CX, tilt, clamp(u.fxFlash / .17));
       this.glow(0, 0, w, WHITE, u.fxFlash * 2.4);
     }
     if (u.fxShock > 0) crackle(this, w, clamp(u.fxShock / .3));

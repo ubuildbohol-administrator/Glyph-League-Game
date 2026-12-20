@@ -287,26 +287,30 @@ test('Friend duel: open, join, ready up, shared start and keystrokes relayed to 
   assert.equal(later.foe.events, '');
 });
 
-test('Every third stage is a colossus that stays put, summons swarms, darkens the arena and ends the stage when felled', () => {
+test('Every third stage is a demon colossus whose telegraphed attacks are dodged by typing, wounding it', () => {
   const seen = [];
-  const run = new Run(1, 5, (e, d) => seen.push(e), 2);
-  assert.equal(run.units.length, 0, 'the arena opens empty');
+  const run = new Run(1, 5, e => seen.push(e), 2);
+  assert.equal(run.units.length, 0, 'the arena holds only the colossus');
   let ticks = 0;
-  while (!run.dark && ticks++ < 60 * 20) run.update(1 / 60);
+  while (!run.boss?.attack && ticks++ < 60 * 10) run.update(1 / 60);
   const boss = run.boss;
-  assert.ok(boss.anchored && boss.r === 1, 'the colossus never walks');
-  assert.ok(seen.includes('summon') && run.units.some(u => u.type === 'thrall' && u.y > boss.y), 'thralls appear below it');
-  // In the dark only words inside the mage's light can be targeted.
-  const far = run.units.find(u => u.type === 'thrall' && u.r > .55);
-  if (far && !run.units.some(u => u !== far && u.word[0] === far.word[0] && run.visible(u))) {
-    run.letter(far.word[0]);
-    assert.notEqual(run.lock, far);
-    run.clear();
-  }
+  assert.ok(boss.anchored && seen.includes('windup') && run.visible(boss), 'it winds up an attack with a word to type');
+  // Typing the attack word dodges the blow and wounds the colossus; its word hides until the next attack.
+  const hp = boss.hp;
+  for (const ch of boss.word) input(run, ch);
+  assert.equal(boss.hp, hp - 1);
+  assert.ok(seen.includes('dodge') && !run.visible(boss) && boss.attack === null);
+  run.letter(boss.word[0]);
+  assert.notEqual(run.lock, boss, 'nothing to type while it recovers');
+  run.clear();
+  // An attack left alone lands on the mage.
+  const life = run.hp;
+  while (!boss.attack) run.update(1 / 60);
+  while (boss.attack && run.state === 'active') run.update(1 / 60);
+  assert.ok(seen.includes('smite') && run.hp < life, 'an undodged blow lands');
   while (boss.hp * 2 > boss.max) run.hit(boss);
   run.update(1 / 60);
-  assert.ok(seen.includes('enrage'), 'it enrages at half health');
+  assert.ok(boss.enraged && seen.includes('enrage'), 'it enrages at half health');
   while (boss.live) run.hit(boss);
   assert.equal(run.state, 'clear');
-  assert.equal(run.units.filter(u => u.live).length, 0, 'its swarm crumbles with it');
 });

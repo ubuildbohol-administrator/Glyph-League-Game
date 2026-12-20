@@ -10,13 +10,14 @@ export const two = {
   email: 'second@example.test'
 };
 export function play(challenge, interval = 7) {
-  const run = makeRun(challenge);
-  const events = [];
+  // Like a person, only type words that have been on screen for a quarter second.
   let tick = 0;
+  const shown = new Map();
+  const run = makeRun(challenge, (e, u) => ['spawn', 'break', 'surface', 'windup'].includes(e) && shown.set(u, tick));
+  const events = [];
   for (; tick < LIMIT && run.state === 'active'; tick++) {
     if (tick % interval === 0) {
-      // Like a person, only pick words that have been on screen for a quarter second.
-      const unit = run.lock || run.nearest().find(u => u.age >= .25);
+      const unit = run.lock || run.nearest().find(u => run.visible(u) && tick - (shown.get(u) ?? 0) >= HZ / 4);
       if (unit) {
         const letter = unit.word[run.input.length];
         events.push([tick, letter]);

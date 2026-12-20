@@ -3,7 +3,8 @@
 import { sin, cos, clamp, ease, PI, CX, CY } from '../../engine/math.js';
 import { WHITE, IVORY, MINT } from '../paint.js';
 import { furrow, wormCorpse } from './burrow.js';
-import { drawDissolve, castShadow } from './dissolve.js';
+import { drawDissolve } from './dissolve.js';
+import { drawMonster } from './monsters.js';
 import { drawColossus } from './colossus.js';
 
 // What each creature is made of decides what flies out when it is hit.
@@ -17,8 +18,7 @@ const MATTER = {
   titan: { kind: 'stone', col: '#7fd8e6', spark: '#d6fdff' },
   miniboss: { kind: 'metal', col: '#7d0c12', spark: '#ffb357' },
   boss: { kind: 'blood', col: '#7a0a1f' },
-  burrower: { kind: 'ichor', col: '#b5651d' },
-  thrall: { kind: 'blood', col: '#8e0f16' }
+  burrower: { kind: 'ichor', col: '#b5651d' }
 };
 // Footfalls per second for creatures that walk on legs; the rest hover, fly or slither.
 export const GAIT = { tank: 1.25, titan: .95, miniboss: 1.1 };
@@ -356,15 +356,10 @@ export function drawCorpse(p, b) {
   if (u.anchored) return drawColossus(p, u, b.falling ? clamp(b.age / b.life) : 0);
   if (!b.falling) return p.enemy(u); // Still standing until the bolt lands.
   if (u.type === 'burrower') return wormCorpse(p, b);
-  const foot = w * .36,
-    k = clamp((b.life - b.age) / (b.life * .4));
+  const k = clamp((b.life - b.age) / (b.life * .4));
   p.c.save();
   p.alpha(k);
   p.oval(b.x, b.y + w * .4, w * .42, w * .1, '#0008198c');
-  if (!b.landed) castShadow(p, u, w, b.x, b.y, .3);
-  p.group(b.x, b.y + foot - b.z, b.angle);
-  p.sprite(u.sprite, 0, -foot, w, b.flip);
-  p.whiteSprite(u.sprite, 0, -foot, w, b.flip, 0, clamp((u.fxFlash || 0) / .2));
-  p.end();
+  drawMonster(p, u, b.x, b.y - b.z, w, { roll: b.angle, shadow: !b.landed, flash: clamp((u.fxFlash || 0) / .2) });
   p.c.restore();
 }

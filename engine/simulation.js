@@ -1,7 +1,7 @@
 // Pure simulation shared by the browser and the score verifier.
 // Animation and audio subscribers must never consume the seeded random stream.
 import { TAU, sin, cos, clamp, CX, CY, rng } from './math.js';
-import { WAVES, TYPES, SKILLS, MODES, relicsFor } from './catalog.js';
+import { WAVES, TYPES, SKILLS, MODES, ATTACKS, relicsFor } from './catalog.js';
 import { chooseWord } from './words.js';
 export class Run {
   constructor(mode = 1, seed = Date.now(), notify = () => {}, stage = 0, carry = null) {
@@ -61,10 +61,9 @@ export class Run {
     };
     this.checkpoint = {};
     for (const k of ['totalLetters', 'hp', 'maxHP', 'charge', 'score', 'kills', 'words', 'attacks', 'seconds', 'keys', 'correct', 'bestChain']) this.checkpoint[k] = this[k];
-    this.dark = 0;
     this.boss = null;
-    // On a boss stage the arena opens empty: the colossus brings its own army.
-    if (WAVES[i].swarm) return;
+    // On a boss stage the arena holds only the colossus.
+    if (WAVES[i].colossus) return;
     this.spawn('basic', -2.58, .84, this.mode === 0 && i === 0 ? 'rune' : null);
     this.spawn(i === 0 ? 'basic' : i === 1 ? 'tank' : 'evolver', -.35, .94, this.mode === 0 && i === 0 ? 'ash' : null);
     this.spawn('basic', 2.5, .99, this.mode === 0 && i === 0 ? 'mist' : null);
@@ -116,19 +115,19 @@ export class Run {
     };
   }
 
-  word(type) {
+  word(type, extra = 0) {
     const wave = WAVES[this.level],
       guardian = TYPES[type].guardian;
     let n = guardian ? wave.guardLength : wave.length;
     if (type === 'fast' || type === 'shard') n -= 2;
     if (type === 'tank') n++;
-    if (type === 'thrall') n = 4 + Math.floor(this.level / 3);
+    n += extra;
     const change = this.mode === 0 ? guardian ? -3 : -2 : this.mode === 2 ? 2 : 0;
     return chooseWord(this.random, clamp(n + change + (this.random() < .5 ? 1 : 0), 3, 15), this.units, this.recent);
   }
 
   spawn(type, a, r = 1, forced = null) {
-    if (this.units.filter(u => u.live).length >= (WAVES[this.level].swarm ? 16 : 12)) return;
+    if (this.units.filter(u => u.live).length >= 12) return;
     if (a == null) {
       let best = -1;
       for (let k = 0; k < 18; k++) {
@@ -245,20 +244,18 @@ export class Run {
     }
   }
 
-  // During the colossus's eclipse only foes inside the mage's light can be targeted.
+  // Between attacks the colossus shows no word: it can only be wounded by dodging.
   visible(u) {
-    return this.dark <= 0 || u.anchored || u.r <= .55;
+    return !(u.anchored && u.rest > 0);
   }
 
-  // The colossus calls a swarm in a fan just below itself. Enraged, it calls two more.
-  summon(boss) {
-    const { count } = WAVES[this.level].swarm,
-      n = count + (boss.enraged ? 2 : 0);
-    for (let k = 0; k < n; k++) {
-      const type = this.level >= 5 && k % 4 === 3 ? 'fast' : 'thrall';
-      this.spawn(type, -Math.PI / 2 + 1.9 * (k / (n - 1) - .5), .76 + .14 * this.random());
-    }
-    this.notify('summon', { u: boss, n });
+  // The colossus winds up an attack. Typing its word before the blow lands dodges it and wounds the colossus.
+  windup(boss) {
+    const pick = ATTACKS[Math.floor(this.random() * ATTACKS.length)];
+    if (this.lock === boss) this.clear();
+    Object.assign(boss, { attack: pick.kind, rest: 0, channel: 0, damage: pick.hurt, chargeTime: pick.time * WAVES[this.level].colossus.pace * (boss.enraged ? .8 : 1) });
+    boss.word = this.word(boss.type, pick.len);
+    this.notify('windup', boss);
   }
 
   // Golems fall to one word. Every third word on a guardian hits twice (Eclipse King: 9 hits to 7).
@@ -334,18 +331,18 @@ export class Run {
       u.word = this.word(u.type);
       this.score += Math.round(50 * this.diff.pts);
       this.notify('break', u);
+      if (u.anchored) {
+        Object.assign(u, { rest: u.enraged ? .7 : 1.1, attack: null });
+        this.notify('dodge', u);
+      }
       return;
     }
     u.live = false;
     this.kills++;
     this.levelKills++;
     if (u.guardian) this.fallen = true;
-    // The colossus falls: its swarm crumbles with it and the stage is won on the spot.
+    // The colossus falls and the stage is won on the spot.
     if (u === this.boss) {
-      for (const v of this.units) if (v.live && v !== u) {
-        v.live = false;
-        this.notify('kill', { u: v, pts: 0 });
-      }
       this.score += 1000 + Math.round(this.hp * 50) + Math.round(Math.max(0, 60 - this.elapsed) * 25);
       this.finish(this.level === WAVES.length - 1 ? 'won' : 'clear');
     }
@@ -374,38 +371,28 @@ export class Run {
     if (this.state !== 'active') return;
     this.seconds += dt;
     this.elapsed += dt;
-    for (const k of ['ice', 'barrier', 'invuln', 'dark']) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ['ice', 'barrier', 'invuln']) this[k] = Math.max(0, this[k] - dt);
     this.timers = this.timers.map(t => Math.max(0, t - dt));
     this.units = this.units.filter(u => u.live);
     const l = this.level;
     const wave = WAVES[l];
-    if (wave.swarm && !this.king && this.elapsed >= wave.intro) {
-      // A colossus fills the top of the arena and stays there.
+    if (wave.colossus && !this.king && this.elapsed >= wave.intro) {
+      // A colossus fills the top of the arena and prowls there.
       const unit = this.spawn(wave.guardian, -Math.PI / 2, 1);
-      Object.assign(unit, { anchored: true, size: 330, summonAt: this.elapsed + 1.6, darkAt: this.elapsed + 13 });
+      Object.assign(unit, { anchored: true, size: 330, rest: 1.6, attack: null });
       this.boss = unit;
       this.king = true;
       this.notify('boss', unit);
     }
     const boss = this.boss;
     if (boss?.live && this.ice <= 0) {
-      const { every, dark } = wave.swarm;
       if (!boss.enraged && boss.hp * 2 <= boss.max) {
         boss.enraged = true;
-        boss.summonAt = Math.min(boss.summonAt, this.elapsed + 1);
         this.notify('enrage', boss);
       }
-      if (this.elapsed >= boss.summonAt && this.elapsed < 56) {
-        this.summon(boss);
-        boss.summonAt = this.elapsed + every * (boss.enraged ? .75 : 1) * this.diff.pace;
-      }
-      if (this.elapsed >= boss.darkAt) {
-        this.dark = dark;
-        boss.darkAt = this.elapsed + 19;
-        this.notify('eclipse', boss);
-      }
+      if (boss.rest > 0 && (boss.rest -= dt) <= 0) this.windup(boss);
     }
-    if (!wave.swarm && !this.king && this.elapsed >= wave.intro) {
+    if (!wave.colossus && !this.king && this.elapsed >= wave.intro) {
       const angle = l % 3 === 1 ? -.42 : -2.78;
       // Give the arrival a clear silhouette if a minion is already in that lane.
       const blocked = this.units.some(u => Math.hypot((cos(angle) * .94 - cos(u.a) * u.r) * 614, (sin(angle) * .94 - sin(u.a) * u.r) * 280) < 192);
@@ -417,7 +404,7 @@ export class Run {
     }
     // Fast typists should have a fresh word quickly after a clean sweep.
     if (!this.units.length) this.spawnAt = Math.min(this.spawnAt, this.elapsed + .52);
-    if (!wave.swarm && this.elapsed >= this.spawnAt && this.elapsed < 57.6) {
+    if (!wave.colossus && this.elapsed >= this.spawnAt && this.elapsed < 57.6) {
       const pool = wave.types;
       let type = pool[this.poolIndex % pool.length];
       if (l === 0 && this.elapsed < 7) type = 'basic';
@@ -437,7 +424,7 @@ export class Run {
       }
       if (this.ice <= 0 && u.age > .32) {
         u.walk += dt;
-        if (u.guardian) {
+        if (u.guardian && !(u.rest > 0)) {
           u.channel += dt / (u.chargeTime * this.diff.travel);
           if (u.channel >= 1) {
             u.channel = 0;
@@ -452,10 +439,16 @@ export class Run {
                 return;
               }
             }
+            if (u.anchored) {
+              if (this.lock === u) this.clear();
+              Object.assign(u, { rest: u.enraged ? .7 : 1.2, attack: null });
+            }
           }
         }
         if (u.anchored) {
-          u.r = 1;
+          // It prowls along the rim and stoops toward the mage to slam.
+          u.a = -Math.PI / 2 + .3 * sin(u.walk * .5 + u.phase);
+          u.r = 1 - (u.attack === 'slam' ? .16 * u.channel : 0);
           u.kick = 0;
           this.point(u);
           continue;

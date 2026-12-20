@@ -1,0 +1,292 @@
+// Every walking and flying foe as a low-poly 3D model shaped after its 2D portrait: built once per type,
+// posed every frame, turned to face the mage, lit by the arena and casting a shadow on the floor.
+import { sin, cos, clamp, PI, TAU, CX, CY } from '../../engine/math.js';
+import { lathe, tube, blade, join, mesh, curve, taper, rotX, rotY, rotZ, about, add, rgb, render, flame } from './mesh.js';
+import { GAIT, stride } from './impact.js';
+
+// A ball from the top down; sz flattens it front to back.
+const ball = (r, cy, s, color, sz = 1, glow) => lathe(curve(6, q => [sin(q * PI) * r, cy + cos(q * PI) * r]), s, color, sz, glow);
+// Three hooked claws spreading forward from a hand.
+function claws(hand, color, len = .1) {
+  const m = { v: [], f: [] };
+  for (let k = -1; k <= 1; k++) join(m, tube(curve(2, q => add(hand, [k * .03 + k * .03 * q, -len * .6 * q - .02 * q * q, len * q])), taper(2, .014, 0), 3, color));
+  return m;
+}
+// An arm from the shoulder (origin) to a clawed hand, pointing out along +x.
+const arm = (hand, r, color, nail) => join(tube([[0, 0, 0], [hand[0] * .55, hand[1] * .3, hand[2] * .4], hand], [r, r * .85, r * .7], 4, color), claws(hand, nail));
+
+const BUILD = {
+  // Shade: a purple smoke spirit, round head with pointed ears, a curling wisp on top, a trailing smoke tail.
+  basic(s) {
+    const head = ball(.19, .7, s + 1, '#5b2a8e', .92);
+    for (const d of [-1, 1]) join(head, tube([[d * .14, .74, 0], [d * .26, .8, -.02], [d * .38, .88, -.06]], [.06, .035, 0], 4, '#4a2278'));
+    join(head, tube(curve(5, q => [.06 * sin(q * 5), .86 + .3 * q, -.04 - .05 * q]), taper(5, .07, 0), 4, '#7a3fc0'));
+    const tail = lathe([[.15, .56], [.16, .46], [.13, .36], [.09, .26], [.05, .16], [.02, .06], [0, 0]], s, '#4e2382', .9);
+    return { head, tail, arm: arm([.22, -.12, .14], .035, '#5b2a8e', '#c9a2ff') };
+  },
+  // Firewing: a red bat demon with burning hair, little horns and great leathery wings.
+  fast(s) {
+    const body = lathe([[0, .64], [.08, .62], [.11, .54], [.1, .44], [.07, .36], [0, .32]], s, '#b52a1c', .85);
+    const head = ball(.1, .72, s, '#c4321f', .9);
+    for (const d of [-1, 1]) join(head, tube([[d * .06, .79, 0], [d * .1, .88, -.03]], [.022, 0], 3, '#5a140c'));
+    for (let j = -2; j <= 2; j++) join(head, tube([[j * .02, .66, .085], [j * .02, .63, .09]], [.008, 0], 3, '#fff1d6'));
+    const wing = { v: [], f: [] },
+      elbow = [.22, .2, -.02],
+      tips = [[.56, .3, -.06], [.62, .04, -.06], [.44, -.16, -.04]];
+    join(wing, tube([[0, 0, 0], elbow], [.025, .02], 4, '#7a160e'));
+    for (const tip of tips) {
+      join(wing, tube([elbow, tip], [.018, 0], 3, '#7a160e'));
+      join(wing, blade([0, 0, 0], tip, .2, '#9c1c12', false, [0, 0, 1]));
+    }
+    const leg = join(tube([[0, 0, 0], [0, -.12, .03], [0, -.2, .01]], [.03, .025, .02], 4, '#b52a1c'), claws([0, -.2, .01], '#3a0a06', .06));
+    return { body, head, wing, leg, arm: arm([.13, -.1, .1], .026, '#b52a1c', '#3a0a06') };
+  },
+  tank: s => golem(s, '#2f3852', '#46a6ff', 4),
+  titan: s => golem(s, '#3a4766', '#8fe8ff', 8),
+  // Soulflame: a horned bone skull wreathed in green fire, small skulls circling it. The wisp is one of those skulls.
+  splitter: s => skull(s, true),
+  shard: s => skull(s, false),
+  // Oracle: a hooded priest with one great eye, a gold-pointed hood, a chest gem and tentacles for legs.
+  evolver(s) {
+    const robe = lathe([[.07, .76], [.15, .7], [.19, .58], [.21, .46], [.2, .34]], s + 1, '#8a2a6e', .85);
+    const hood = lathe([[0, 1.02], [.05, .96], [.12, .9], [.16, .8], [.17, .7], [.13, .64]], s + 1, '#7a1f5e', .95);
+    join(hood, tube(curve(16, q => [sin(q * TAU) * .17, .76 + .06 * cos(q * TAU), cos(q * TAU) * .16]), taper(16, .012, .012), 3, '#e0b04a'));
+    join(hood, tube([[0, .98, -.01], [0, 1.1, -.03]], [.03, 0], 4, '#e0b04a'));
+    const face = lathe([[0, .82], [.1, .82], [.12, .76], [.1, .7], [0, .7]], s, '#1a0614', .5);
+    const eye = lathe([[0, .012], [.05, .01], [.085, 0]], s + 1, '#ff4fa8', 1, () => 'hot');
+    const gem = lathe([[0, .04], [.035, 0], [0, -.04]], 4, '#ff5ad0', .6, () => 'hot');
+    const tent = tube(curve(5, q => [.1 * q, -.06 - .22 * q + .1 * q * q, .08 * q]), taper(5, .05, .006), 5, '#c2408a');
+    return { robe, hood, face, eye, gem, tent, arm: arm([.24, -.08, .14], .035, '#8a2a6e', '#f2a2d6') };
+  },
+  // Ash Knight: spiked black plate, a spiked crown, a tattered red cape and a burning red greatsword.
+  miniboss(s) {
+    const torso = lathe([[.08, .82], [.2, .78], [.23, .66], [.19, .52], [.16, .42], [.19, .36]], s, '#26232b', .75, (k, j) => (k + j * 2) % 6 === 0);
+    const helm = lathe([[0, .99], [.07, .97], [.1, .92], [.1, .85], [.08, .81]], s, '#1c1a20', .95);
+    for (let k = 0; k < 7; k++) {
+      const a = k * TAU / 7;
+      join(helm, tube([[sin(a) * .09, .96, cos(a) * .09], [sin(a) * .11, 1.06 + (k % 2) * .04, cos(a) * .11]], [.02, 0], 3, '#c9a24a'));
+    }
+    const pauld = lathe([[0, .1], [.09, .08], [.11, .02], [.1, -.03]], s, '#2e2a33');
+    for (let k = 0; k < 3; k++) join(pauld, tube([[.04 + k * .03, .08, -.02 + k * .03], [.08 + k * .05, .19, -.04 + k * .03]], [.022, 0], 3, '#9a9aa6'));
+    const leg = tube([[0, 0, 0], [0, -.18, .04], [0, -.36, 0]], [.065, .06, .07], s, '#1f1d24');
+    const limb = tube([[0, 0, 0], [.05, -.15, .08], [.04, -.27, .2]], [.055, .05, .045], s, '#26232b');
+    const sword = mesh(blade([0, 0, 0], [0, .64, .02], .05, '#c0281a', 'hot', [1, 0, 0]), tube([[0, -.1, 0], [0, .02, 0]], [.02, .02], 4, '#3a2a1a'), tube([[-.09, 0, 0], [.09, 0, 0]], [.02, .02], 4, '#c9a24a'));
+    const cape = mesh(blade([-.16, .78, -.12], [-.34, .04, -.22], .1, '#b3200f', 'crack', [0, 0, 1]), blade([.16, .78, -.12], [.34, .04, -.22], .1, '#b3200f', 'crack', [0, 0, 1]), blade([0, .8, -.14], [0, .02, -.26], .16, '#8c160a', false, [1, 0, 0]));
+    return { torso, helm, pauld, leg, limb, sword, cape };
+  },
+  // Stage X's guardian: a tattered dark wraith with a gold horned crown, a burning gold heart and great ragged wings.
+  boss(s) {
+    const robe = lathe([[.08, .78], [.15, .7], [.18, .56], [.22, .4], [.27, .22], [.31, .04]], s + 2, '#231e33', .8);
+    robe.v.forEach((q, i) => q[1] < .06 && (q[1] += .08 * Math.abs(sin(i * 1.9))));
+    const head = lathe([[0, .96], [.07, .93], [.1, .86], [.09, .78], [.06, .74]], s, '#1a1624', .95);
+    for (const d of [-1, 1]) join(head, tube(curve(4, q => [d * (.06 + .14 * q), .9 + .14 * q + .06 * q * q, -.02]), taper(4, .022, 0), 3, '#d9b04a'));
+    join(head, tube([[0, .95, 0], [0, 1.1, -.02]], [.025, 0], 3, '#d9b04a'));
+    const wing = { v: [], f: [] };
+    for (let k = 0; k < 4; k++) join(wing, blade([0, 0, 0], [.5 - k * .06, .34 - k * .2, -.08], .07, k % 2 ? '#4a4366' : '#3b355a', false, [0, 0, 1]));
+    join(wing, tube([[0, 0, 0], [.2, .22, -.03], [.48, .36, -.08]], [.02, .016, 0], 3, '#d9b04a'));
+    return { robe, head, wing, arm: arm([.22, -.18, .12], .03, '#231e33', '#d9b04a') };
+  }
+};
+
+function golem(s, stone, gem, spikes) {
+  const n = Math.max(4, s - 2);
+  const torso = lathe([[.1, .82], [.26, .78], [.32, .62], [.28, .46], [.18, .34]], n, stone, .75, (k, j) => (k * 3 + j) % 5 === 0);
+  const head = lathe([[0, .9], [.09, .88], [.11, .82], [.09, .76]], n, stone, .9);
+  const leg = tube([[0, 0, 0], [.01, -.16, .03], [0, -.34, 0]], [.1, .09, .11], n, stone);
+  // Heavy rock fists at the end of long arms.
+  const limb = join(tube([[0, 0, 0], [.06, -.2, .05], [.06, -.38, .1]], [.1, .085, .09], n, stone), ball(.12, -.44, n, stone, .9), [.06, 0, .1]);
+  const gems = { v: [], f: [] };
+  // Crystal clusters crowd the shoulders and crown the head.
+  for (let k = 0; k < spikes; k++) {
+    const d = k % 2 ? 1 : -1,
+      j = Math.floor(k / 2);
+    join(gems, tube([[d * (.2 + j * .04), .74, .02 + j * .03], [d * (.32 + j * .06), .98 + .06 * (j % 2), .04]], [.065, 0], 4, gem, 'hot'));
+  }
+  for (const x of [-.05, 0, .05]) join(gems, tube([[x, .86, .02], [x * 2, 1.02, .02]], [.04, 0], 4, gem, 'hot'));
+  return { torso, head, leg, limb, gems, gem };
+}
+
+function skull(s, horned) {
+  const head = lathe([[0, .86], [.1, .84], [.17, .77], [.19, .66], [.17, .56], [.12, .5]], s + 1, '#d6d0a0', .92);
+  join(head, tube([[-.06, .62, .16], [.06, .62, .16]], [.025, .025], 3, '#5a5a3a'));
+  const jaw = lathe([[.12, .52], [.11, .47], [.08, .43], [0, .42]], s + 1, '#c8c294', .9);
+  for (let j = -3; j <= 3; j++) join(jaw, tube([[j * .028, .5, .12 - Math.abs(j) * .01], [j * .028, .55, .125 - Math.abs(j) * .01]], [.012, 0], 3, '#f4f0d0'));
+  if (horned) for (const d of [-1, 1]) join(head, tube(curve(6, q => [d * (.14 + .2 * q), .8 + .2 * sin(q * 2.2), -.02 - .1 * sin(q * PI)]), taper(6, .06, 0), 5, '#4f5a24'));
+  return { head, jaw, mini: horned && ball(.05, 0, 5, '#cfd09a', .9) };
+}
+
+// Pose functions: (M, t, step) -> { parts: [[mesh, T]], eyes: [points], eye colour, eyeSize, hot colour, fx(p, at, w) }.
+const POSE = {
+  basic(M, t) {
+    const h = .06 + .04 * sin(t * 3),
+      up = q => add(q, [0, h, 0]),
+      smoke = q => up([q[0] + .08 * sin(t * 3 - q[1] * 9) * clamp(.6 - q[1]), q[1], q[2] - .05 * clamp(.5 - q[1])]);
+    const limb = d => q => up(add(rotZ([d * q[0], q[1], q[2]], d * (.2 * sin(t * 2.2 + d) - .1)), [d * .13, .52, .03]));
+    return { parts: [[M.tail, smoke], [M.head, up], [M.arm, limb(1)], [M.arm, limb(-1)]], eyes: [-1, 1].map(d => up([d * .075, .69, .17])), eye: '#ff4fd8', eyeSize: .08, hot: '#ff9cf0' };
+  },
+  fast(M, t) {
+    const h = .2 + .06 * sin(t * 6),
+      flap = sin(t * 12),
+      up = q => add(q, [0, h, 0]);
+    const wingT = d => q => up(add(rotY(rotZ([d * q[0], q[1], q[2]], d * .55 * flap), d * -.25), [d * .07, .58, -.04]));
+    const leg = d => q => up(add(rotX(q, .3 + .15 * sin(t * 6 + d)), [d * .05, .36, 0]));
+    const limb = d => q => up(add(rotZ([d * q[0], q[1], q[2]], d * -.2), [d * .09, .52, .03]));
+    return {
+      parts: [[M.wing, wingT(1)], [M.wing, wingT(-1)], [M.leg, leg(1)], [M.leg, leg(-1)], [M.body, up], [M.arm, limb(1)], [M.arm, limb(-1)], [M.head, up]],
+      eyes: [-1, 1].map(d => up([d * .04, .73, .09])),
+      eye: '#ffd84a',
+      eyeSize: .06,
+      hot: '#ff6a20',
+      fx: (p, at, w) => {
+        // Burning hair and fire licking along the top of each wing.
+        const [x, y] = at(up([0, .8, 0]));
+        flame(p, x, y, w * .07, t * 1.3);
+        for (const d of [-1, 1]) {
+          const [ex, ey] = at(wingT(d)([.22, .2, -.02]));
+          flame(p, ex, ey, w * .05, t * 1.1 + d);
+        }
+      }
+    };
+  },
+  tank: golemPose,
+  titan: golemPose,
+  splitter: skullPose,
+  shard: skullPose,
+  evolver(M, t) {
+    const h = .03 + .02 * sin(t * 2.4),
+      up = q => add(q, [0, h, 0]),
+      face = q => up(add(rotX(q, PI / 2), [0, .76, .14]));
+    const limb = d => q => up(add(rotZ([d * q[0], q[1], q[2]], d * .2 * sin(t * 1.8 + d)), [d * .17, .66, .03]));
+    const parts = [];
+    for (let k = 0; k < 6; k++) {
+      const a = (k - 2.5) * .55;
+      parts.push([M.tent, q => up(add(rotY(rotZ(q, .35 * sin(t * 2.5 + k * 1.3 + q[0] * 9)), PI / 2 - a), [sin(a) * .14, .34, cos(a) * .1]))]);
+    }
+    parts.push([M.robe, up], [M.hood, up], [M.face, up], [M.eye, face], [M.gem, q => up(add(q, [0, .58, .16]))], [M.arm, limb(1)], [M.arm, limb(-1)]);
+    return { parts, eyes: [face([0, .015, 0])], eye: '#ff7fd0', eyeSize: .09, hot: '#ff9ce0' };
+  },
+  miniboss(M, t, st) {
+    const bob = -.02 * Math.abs(sin(st)),
+      body = q => add(rotY(q, .1 * sin(st)), [0, bob, 0]);
+    const leg = d => q => add(rotX(q, d * .5 * sin(st)), [d * .1, .38, 0]);
+    const limb = d => q => body(add(rotX(rotZ([d * q[0], q[1], q[2]], d * .15), d > 0 ? -.5 : -d * .35 * sin(st)), [d * .24, .74, 0]));
+    const sword = q => limb(1)(add(rotX(q, -.75 + .12 * sin(t * 1.6)), [.04, -.27, .2]));
+    const cape = q => body([q[0], q[1], q[2] - .08 * sin(t * 3 + q[1] * 5) * (.8 - q[1])]);
+    return {
+      parts: [[M.cape, cape], [M.leg, leg(1)], [M.leg, leg(-1)], [M.torso, body], [M.pauld, q => body(add(q, [.22, .78, 0]))], [M.pauld, q => body(add([-q[0], q[1], q[2]], [-.22, .78, 0]))], [M.helm, body], [M.limb, limb(1)], [M.limb, limb(-1)], [M.sword, sword]],
+      eyes: [-1, 1].map(d => body([d * .035, .9, .1])),
+      eye: '#ffb02a',
+      eyeSize: .05,
+      hot: '#ff5a1a',
+      fx: (p, at, w) => {
+        // The greatsword burns along its edge.
+        for (const k of [.2, .4, .6]) {
+          const [x, y] = at(sword([0, k, .02]));
+          flame(p, x, y, w * .035, t * 1.4 + k * 9, '#ff3a14');
+        }
+      }
+    };
+  },
+  boss(M, t) {
+    const h = .04 + .03 * sin(t * 2),
+      up = q => add(q, [0, h, 0]),
+      rag = q => up([q[0] + .03 * sin(t * 4 + q[0] * 9) * clamp(.4 - q[1]) * 3, q[1], q[2]]);
+    const wingT = d => q => up(add(rotY(rotZ([d * q[0], q[1], q[2]], d * .18 * sin(t * 1.6)), d * -.35), [d * .1, .72, -.08]));
+    const limb = d => q => up(add(rotZ([d * q[0], q[1], q[2]], d * .15 * sin(t * 1.4 + d)), [d * .16, .66, .03]));
+    return {
+      parts: [[M.wing, wingT(1)], [M.wing, wingT(-1)], [M.robe, rag], [M.head, up], [M.arm, limb(1)], [M.arm, limb(-1)]],
+      eyes: [-1, 1].map(d => up([d * .035, .86, .09])),
+      eye: '#ffd84a',
+      eyeSize: .05,
+      hot: '#ffd84a',
+      fx: (p, at, w) => {
+        const [x, y] = at(up([0, .6, .16]));
+        p.glow(x, y, w * .16, '#ffd84a', .8 + .2 * sin(t * 4));
+        p.star(x, y, w * .05, '#fff6d0', t);
+      }
+    };
+  }
+};
+
+function golemPose(M, t, st) {
+  const bob = -.03 * Math.abs(sin(st)),
+    body = q => add(rotY(q, .08 * sin(st)), [0, bob, 0]);
+  const leg = d => q => add(rotX(q, d * .45 * sin(st)), [d * .14, .34, 0]);
+  const limb = d => q => body(add(rotX(rotZ([d * q[0], q[1], q[2]], d * .14), -d * .4 * sin(st)), [d * .32, .7, 0]));
+  return {
+    parts: [[M.leg, leg(1)], [M.leg, leg(-1)], [M.gems, body], [M.torso, body], [M.head, body], [M.limb, limb(1)], [M.limb, limb(-1)]],
+    eyes: [-1, 1].map(d => body([d * .04, .84, .09])),
+    eye: '#7af2ff',
+    eyeSize: .06,
+    hot: M.gem
+  };
+}
+
+function skullPose(M, t) {
+  const h = .08 + .05 * sin(t * 2.6),
+    up = q => add(q, [0, h, 0]),
+    jaw = q => up(about(q, [0, .52, -.05], v => rotX(v, .12 + .1 * Math.max(0, sin(t * 4)))));
+  const parts = [[M.head, up], [M.jaw, jaw]];
+  // Little skulls circle the big one.
+  if (M.mini) for (let k = 0; k < 3; k++) {
+    const a = t * 1.2 + k * TAU / 3;
+    parts.push([M.mini, q => up(add(q, [cos(a) * .38, .62 + .08 * sin(a * 2), sin(a) * .25]))]);
+  }
+  return {
+    parts,
+    eyes: [-1, 1].map(d => up([d * .07, .68, .16])),
+    eye: '#a6ff3a',
+    eyeSize: .08,
+    hot: '#b6ff5a',
+    fx: (p, at, w) => {
+      // Green fire wreathes the skull and leaps off the horns.
+      for (const [x0, y0] of [[0, .88], [-.16, .8], [.16, .8], [-.22, .6], [.22, .6]]) {
+        const [x, y] = at(up([x0, y0, -.04]));
+        flame(p, x, y, w * (x0 ? .06 : .09), t + x0 * 9, '#7cff2a', '#eaffc0');
+      }
+    }
+  };
+}
+
+// Fills the same space as each creature's old portrait.
+const SCALE = { fast: 1.05, splitter: 1.45, shard: 1.45, evolver: 1.25, basic: 1.35, boss: 1.05, miniboss: 1.1 };
+const cache = new Map();
+
+/* Draws u's model with its feet on the floor below (x, y), w pixels per unit.
+   o: tilt (lean in radians), roll (knocked-over corpses, about the feet), flash, char, alpha, shadow. */
+export function drawMonster(p, u, x, y, w, o = {}) {
+  const low = !!p.opts.low,
+    type = BUILD[u.type] ? u.type : 'basic',
+    key = type + low;
+  if (!cache.has(key)) cache.set(key, BUILD[type](low ? 5 : 7));
+  const t = p.clock + u.phase,
+    // Like the portraits, every creature faces the camera, only turned partway toward the mage.
+    yaw = .8 * Math.atan2(CX - u.x, Math.abs(CY - u.y) / .45 + 300),
+    pose = POSE[type](cache.get(key), t, GAIT[u.type] ? stride(u) : 0);
+  const G = q => {
+    let r = rotY(q, yaw);
+    if (o.tilt) r = about(r, [0, .45, 0], v => rotZ(v, -o.tilt));
+    return o.roll ? rotZ(r, -o.roll) : r;
+  };
+  w *= SCALE[type] || 1.2;
+  const at = render(p, pose.parts.map(([m, T]) => [m, q => G(T(q))]), {
+    x,
+    y: y + w * .36,
+    w,
+    shadow: o.shadow ?? true,
+    flash: o.flash,
+    char: o.char,
+    alpha: o.alpha,
+    rim: rgb(u.color),
+    hot: rgb(pose.hot),
+    glow: 1
+  });
+  const seen = 1 - (o.char || 0);
+  for (const e of pose.eyes) {
+    const [ex, ey] = at(G(e));
+    p.glow(ex, ey, w * pose.eyeSize, pose.eye, .95 * seen);
+    p.glow(ex, ey, w * pose.eyeSize * .35, '#ffffff', .8 * seen);
+  }
+  if (pose.fx && seen > .3) pose.fx(p, q => at(G(q)), w);
+  return at;
+}

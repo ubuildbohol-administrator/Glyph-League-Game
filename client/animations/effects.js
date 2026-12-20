@@ -1,5 +1,5 @@
 import { sin, cos, clamp, ease, PI, TAU, CX, CY, rng } from '../../engine/math.js';
-import { SKILLS } from '../../engine/catalog.js';
+import { SKILLS, ATTACKS } from '../../engine/catalog.js';
 import { GOLD, MINT, IVORY, RED, WHITE, Painter } from '../paint.js';
 import { dissolver, bars } from './dissolve.js';
 import { away, launch, spill, corpse, fall, step, drawStains, drawAirborne, stain, puff, sounding } from './impact.js';
@@ -148,16 +148,20 @@ export class BattleFX extends Painter {
         this.burst(data.x, data.y, data.color, 45);
         s.cue('boss');
         break;
-      case 'summon':
-        data.u.roar = 1;
-        this.shake = Math.max(this.shake, 7);
-        this.say(data.u.name + ' summons ' + data.n + ' thralls', RED, 1.2);
-        s.cue('erupt');
-        break;
-      case 'eclipse':
-        data.roar = .6;
-        this.say('Darkness. Only words inside your light can be typed', '#fff1c4', 2.2);
+      case 'windup':
+        this.shake = Math.max(this.shake, 3);
+        this.say(ATTACKS.find(a => a.kind === data.attack).name + '!  Type  ' + data.word.toUpperCase() + '  to dodge', RED, 1.6);
         s.cue('boss');
+        break;
+      case 'dodge':
+        // The mage slips the blow and the demon reels from the counterspell.
+        data.stagger = 1;
+        this.toast = null; // The hint named the word just typed.
+        this.shake = Math.max(this.shake, 5);
+        this.emit('streak', CX, CY - 116, MINT, 1, { num: 'DODGED' });
+        this.emit('ring', CX, CY, MINT, .4, { radius: 150 });
+        this.burst(data.x, data.y + 40, MINT, 40, 1.2);
+        s.cue('hover');
         break;
       case 'enrage':
         data.roar = 1;
@@ -174,7 +178,15 @@ export class BattleFX extends Painter {
         this.emit('score', CX, CY - 80, RED, .9, {
           num: '−' + bars(data.lost) + ' HP'
         });
-        this.say('Hit the guardian to interrupt its attack', RED, 1.4);
+        if (data.u.anchored) {
+          // The blow lands: fists crash down, fire pours over the mage or claws rake through.
+          data.u.swing = 1;
+          this.shake = 14 + data.lost * 4;
+          if (data.u.attack === 'slam') this.emit('ring', CX, CY, RED, .6, { radius: 320 });
+          this.burst(CX, CY, data.u.attack === 'breath' ? '#ff6a14' : RED, 70, 1.4);
+          s.cue('erupt');
+          this.say('Type the attack word before it lands to dodge', RED, 1.6);
+        } else this.say('Hit the guardian to interrupt its attack', RED, 1.4);
         s.cue('thunder');
         s.cue('hurt');
         break;
@@ -442,7 +454,7 @@ export class BattleFX extends Painter {
     this.clock += dt;
     step(this, dt);
     const boss = this.run?.boss;
-    if (boss?.roar) boss.roar = Math.max(0, boss.roar - dt * .7);
+    if (boss) for (const [k, rate] of [['roar', .7], ['stagger', 2], ['swing', 1.6]]) if (boss[k]) boss[k] = Math.max(0, boss[k] - dt * rate);
     stepSpells(this, dt);
     for (const k of ['casting', 'power', 'hurt', 'error', 'skillLight', 'flash', 'healing']) this[k] = Math.max(0, this[k] - dt);
     for (const k of ['toast', 'announce', 'skillNote']) if (this[k] && (this[k].life -= dt) < 0) this[k] = null;
@@ -573,7 +585,7 @@ export class BattleFX extends Painter {
       } else if (kind === 'echo') {
         this.alpha(fade * .52);
         c.globalCompositeOperation = 'lighter';
-        this.sprite(f.sprite, x, y, f.size * (1 + t * .34));
+        this.glow(x, y, f.size * (.5 + t * .6), col, 1);
       } else if (kind === 'score' || kind === 'streak') {
         this.alpha(clamp(fade * 2.4));
         const yy = y - ease(t) * 57;

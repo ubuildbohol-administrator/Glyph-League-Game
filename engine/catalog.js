@@ -136,17 +136,6 @@ const TYPES = {
     value: 180,
     burrow: true
   },
-  // Summoned in swarms by the colossus on boss stages: short words, but many at once.
-  thrall: {
-    damage: .25,
-    name: 'Thrall',
-    sprite: 1,
-    hp: 1,
-    size: 86,
-    time: 9.5,
-    color: '#ff5470',
-    value: 70
-  },
   titan: {
     damage: 2,
     name: 'Crystal Titan',
@@ -248,8 +237,14 @@ const WAVES = [
   wave('boss', 'Fallen Seraph', 8, .92, 10, 15, 18, 4.5, 1.75, 1.5, ['fast', 'evolver', 'tank', 'burrower', 'fast', 'tank', 'evolver', 'burrower', 'splitter', 'fast']),
   wave('boss', 'The Devourer', 8, .78, 11, 15, 22, 4, 1.9, 1.8, ['tank', 'fast', 'burrower', 'evolver', 'tank', 'fast', 'burrower', 'tank', 'evolver', 'fast'])
 ];
-// Every third arena is a boss fight: one colossus that never walks, only summons.
-// count is thralls per swarm, every is seconds between swarms, dark is how long its eclipse lasts.
+// Every third arena is a boss fight against a demon colossus that attacks the mage directly.
+// guardHP is how many dodges fell it; pace scales how long each attack takes to land.
 // Felling the colossus ends the stage at once, so it carries far more words than a walking guardian.
-for (const [i, count, every, dark, guardHP] of [[2, 4, 6, 4, 16], [5, 6, 5.5, 5, 20], [8, 8, 5, 6, 24]]) Object.assign(WAVES[i], { intro: 1.2, guardHP, swarm: { count, every, dark } });
+for (const [i, guardHP, pace] of [[2, 8, .7], [5, 10, .47], [8, 12, .44]]) Object.assign(WAVES[i], { intro: 1.2, guardHP, colossus: { pace } });
+// The colossus's attacks: seconds to land at pace 1, word length against the stage's guardian words, base damage.
+export const ATTACKS = [
+  { kind: 'claw', name: 'Rending Claw', time: 2.6, len: -5, hurt: 1 },
+  { kind: 'breath', name: 'Hellfire Breath', time: 3.3, len: -3, hurt: 1.5 },
+  { kind: 'slam', name: 'Cataclysm', time: 4, len: -1, hurt: 2.25 }
+];
 export { STAGES, WAVES, TYPES, SKILLS, RELICS, MODES, relicsFor };
