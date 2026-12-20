@@ -391,6 +391,32 @@ export function aegis(p, t, left) {
   }
   p.ring(x0, y0, R, '#ffd76a', 2.4);
   p.oval(x0, y0 + R * .78, R * 1.02, R * .3, GOLDEN, 2);
+  // Living aura: two rune rings turn in opposite directions at the feet, light bands
+  // sweep around the dome like orbiting shields, and motes stream upward.
+  for (const [rad, dir, n] of [[R * 1.28, 1, 12], [R * 1.5, -1, 18]]) {
+    const spin = t * .9 * dir;
+    p.oval(x0, y0 + R * .78, rad, rad * .3, GOLDEN + '90', 1.4);
+    for (let k = 0; k < n; k++) {
+      const a = spin + k * TAU / n;
+      p.diamond(x0 + rad * cos(a), y0 + R * .78 + rad * .3 * sin(a), 3.5, 6, '#ffe7a0');
+    }
+  }
+  for (let k = 0; k < 3; k++) {
+    const a = t * 2.1 + k * TAU / 3,
+      tilt = .35 + .25 * sin(t * .7 + k);
+    for (let j = 0; j < 10; j++) {
+      const b = a - j * .09;
+      p.fade((1 - j / 10) * .85, () => p.line([x0 + R * 1.06 * cos(b), y0 + R * 1.06 * sin(b) * tilt - R * .1 * cos(b + k), x0 + R * 1.06 * cos(b - .09), y0 + R * 1.06 * sin(b - .09) * tilt - R * .1 * cos(b - .09 + k)], j ? '#ffd76a' : WHITE, 4 - j * .3));
+    }
+    p.glow(x0 + R * 1.06 * cos(a), y0 + R * 1.06 * sin(a) * tilt - R * .1 * cos(a + k), 26, GOLDEN, .9);
+  }
+  for (let k = 0; k < 14; k++) {
+    const q = (t * .6 + k / 14) % 1,
+      a = k * 2.39 + t * .4;
+    p.fade(sin(q * PI) * .9, () => p.star(x0 + R * .95 * cos(a), y0 + R * .78 - q * R * 1.9, 3 + 2 * sin(k), '#fff2c2', a));
+  }
+  const pulse = (t * .8) % 1;
+  p.fade((1 - pulse) * .6, () => p.ring(x0, y0, R * (1 + pulse * .35), GOLDEN, 2));
   for (const w of p.ripples) {
     const k = 1 - w.age / .55;
     p.ring(x0 + w.x, y0 + w.y, 14 + w.age * 140, WHITE, 3 * k);

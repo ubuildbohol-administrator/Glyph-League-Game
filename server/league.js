@@ -1,7 +1,9 @@
 // Storage calls use the small D1 interface. The downloadable edition provides
 // a compatible SQLite adapter, so match verification and ranking stay identical.
 import { PROTOCOL } from '../engine/match.js';
+import { STAGES } from '../engine/catalog.js';
 import { replay, Rejected, requireThat } from './verify.js';
+import { duel } from './duel.js';
 export const today = now => new Date(now).toISOString().slice(0, 10);
 export const json = (data, status = 200, extra = {}) => Response.json(data, {
   status,
@@ -71,7 +73,7 @@ async function issue(db, player, body, now) {
     const prev = await db.prepare('SELECT day, issued, result FROM attempts WHERE id=? AND player=?').bind(prior, player).first();
     requireThat(prev?.result && now - prev.issued < 30 * 60 * 1000, 'Continuation expired. Start a new run.', 409);
     const result = JSON.parse(prev.result);
-    requireThat(result.outcome === 'clear' && result.arena.level < 3, 'That run has ended.', 409);
+    requireThat(result.outcome === 'clear' && result.arena.level < STAGES.length, 'That run has ended.', 409);
     level = result.arena.level;
     day = prev.day;
     carry = result.carry;
@@ -169,7 +171,7 @@ export async function league(request, db, identity, provider, now = Date.now()) 
   if (get && op === 'board') {
     const stage = Number(params.get('stage') || 0);
     const offset = Number(params.get('offset') || 0);
-    requireThat([0, 1, 2, 3].includes(stage) && Number.isSafeInteger(offset) && offset >= 0 && offset <= 100000, 'Invalid board.');
+    requireThat(Number.isInteger(stage) && stage >= 0 && stage <= STAGES.length && Number.isSafeInteger(offset) && offset >= 0 && offset <= 100000, 'Invalid board.');
     return json(await board(db, uid, params.get('period') === 'today' ? today(now) : 'all', stage, offset));
   }
   const profile = uid ? await db.prepare('SELECT name FROM players WHERE id=?').bind(uid).first() : null;
@@ -182,6 +184,8 @@ export async function league(request, db, identity, provider, now = Date.now()) 
     });
   }
   requireThat(request.method === 'POST', 'Unknown action.', 405);
+  // Friend duels are unranked and open to guests.
+  if (op.startsWith('duel-')) return json(await duel(op, await readBody(request), db, profile, now));
   requireThat(uid && identity.email, 'Sign in to compete.', 401);
   const data = await readBody(request);
   if (op === 'register') {

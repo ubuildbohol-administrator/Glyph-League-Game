@@ -1,0 +1,25 @@
+-- Friend duels (unranked). One row per room; rows idle for two hours are pruned by the server.
+create table if not exists duels (
+  code text primary key,
+  stage integer not null,
+  seed integer not null,
+  round integer not null default 0,
+  start_at integer,
+  a text not null,
+  a_name text,
+  a_ready integer not null default 0,
+  a_events text not null default '',
+  a_tick integer not null default 0,
+  a_done integer not null default 0,
+  a_score integer not null default 0,
+  a_seen integer,
+  b text,
+  b_name text,
+  b_ready integer not null default 0,
+  b_events text not null default '',
+  b_tick integer not null default 0,
+  b_done integer not null default 0,
+  b_score integer not null default 0,
+  b_seen integer,
+  updated integer not null
+);

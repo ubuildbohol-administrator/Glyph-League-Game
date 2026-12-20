@@ -1,8 +1,10 @@
 import { sin, cos, clamp, mix, PI, TAU, CX } from '../engine/math.js';
 import { STAGES, SKILLS, RELICS } from '../engine/catalog.js';
+const ALL_RELICS = RELICS.flat();
 import { DIM, GOLD, MINT, IVORY, RED, WHITE } from './paint.js';
 import { Arena } from './animations/world.js';
 import { scoreLine } from '../engine/match.js';
+import { bars } from './animations/dissolve.js';
 const pad = n => String(n).padStart(2, '0');
 const numeral = n => Math.round(n).toLocaleString('en-US');
 export class Interface extends Arena {
@@ -94,7 +96,7 @@ export class Interface extends Arena {
     this.vfade(0, 151, '#020712fa', '#030c1cbe', '#050b1600');
     this.vfade(705, 201, '#03091700', '#020a19da', '#020818ff');
     this.topControls(true);
-    this.caps(this.ranked ? 'Ranked' : 'Practice', 1135, 56, 15, this.ranked ? GOLD : DIM, 2.3);
+    this.caps(this.ranked ? 'Ranked' : this.duel ? 'Versus' : 'Practice', 1135, 56, 15, this.ranked || this.duel ? GOLD : DIM, 2.3);
     // Vitality and streak
     this.oval(81, 63, 42, 42, '#102232');
     this.ring(81, 63, 43, GOLD, 1.6);
@@ -107,16 +109,20 @@ export class Interface extends Arena {
     this.ring(81, 63, 39, '#d6c39e80', 1.2);
     this.diamond(81, 106, 5, 7, GOLD);
     this.caps('Vitality', 143, 32, 15, IVORY, 2, 'left');
-    this.text(r.hp + ' / ' + r.maxHP, 434, 32, 19, r.hp <= 3 ? RED : IVORY, 'JostBold', 'right');
+    this.text(bars(r.hp) + ' / ' + r.maxHP, 434, 32, 19, r.hp <= 3 ? RED : IVORY, 'JostBold', 'right');
     this.box(141, 48, 294, 21, '#160e20', '#d4bc8bb8', 6, 1.4);
     const len = 284 / r.maxHP,
       health = this.linear(0, 50, 0, 66, '#ffaaa5', '#f15964', '#c42a4e');
-    for (let i = 0; i < r.maxHP; i++) this.box(147 + i * len, 52, len - 3, 13, i < r.hp ? health : '#493045', null, 2);
+    for (let i = 0; i < r.maxHP; i++) {
+      this.box(147 + i * len, 52, len - 3, 13, '#493045', null, 2);
+      const part = clamp(r.hp - i);
+      if (part > 0) this.box(147 + i * len, 52, (len - 3) * part, 13, health, null, 2);
+    }
     this.caps('Streak', 144, 91, 13.5, DIM, 1.7, 'left');
     this.text(r.streak, 222, 90, 21, r.streak ? GOLD : WHITE, 'JostBold', 'left');
     if (r.streak >= 5) this.text('×' + +r.multiplier.toFixed(2), 272, 90, 20, GOLD, 'JostBold', 'left');
     for (let [j, rel] of r.relics.entries()) {
-      let artifact = RELICS[j].find(q => q.title === rel);
+      let artifact = ALL_RELICS.find(q => q.title === rel);
       this.icon(artifact.icon, 390 + j * 38, 89, 22, artifact.color);
     }
     this.caps('Level ' + stage.numeral + '   ·   ' + stage.name, CX, 31, 17, GOLD, 3);
@@ -167,9 +173,27 @@ export class Interface extends Arena {
       this.ring(x, y, 35, ready || hot ? col : '#726d69', 1.75);
       this.oval(x, y, 30, 30, this.linear(x - 23, y - 21, x + 15, y + 36, ready ? col + '44' : '#293747', '#071220'));
       this.ring(x, y, 30, col + '60', 1);
-      if (cd > 0) this.oval(x, y, 35, 35, col, 2.5, -PI / 2, -PI / 2 + TAU * (1 - cd / this.run.cd(i)));
+      if (cd > 0) {
+        // Cooling: the spell sits dimmed while a light circles its rim and the filled arc shows progress.
+        const done = 1 - cd / this.run.cd(i),
+          spin = -PI / 2 + this.time * 3.2;
+        this.oval(x, y, 34, 34, '#02060cb0');
+        this.fade(.45, () => this.icon(sk.word, x, y, 36, '#8d99ab', 1.9));
+        this.oval(x, y, 35, 35, col + 'a0', 2.5, -PI / 2, -PI / 2 + TAU * done);
+        for (let k = 0; k < 12; k++) this.fade(1 - k / 12, () => this.oval(x, y, 35, 35, k < 3 ? WHITE : col, 4.5 - k * .25, spin - (k + 1) * .09, spin - k * .09));
+        this.glow(x + 35 * cos(spin), y + 35 * sin(spin), 26, col, 1);
+        this.star(x + 35 * cos(spin), y + 35 * sin(spin), 5, WHITE, spin);
+      } else this.icon(sk.word, x, y, 36, ready ? col : '#a0aaba', 1.9);
       if (ratio > 0) this.oval(x, y, 40, 40, col, 3, -PI / 2, -PI / 2 + TAU * ratio);
-      if (cd > 0) this.text(Math.ceil(cd), x, y, 26, ratio > 0 ? col : IVORY, 'JostBold');else this.icon(sk.word, x, y, 36, ready ? col : '#a0aaba', 1.9);
+      const note = this.skillNote;
+      if (note && note.i === i && cd > 0) {
+        const k = 1 - note.life / 1.3,
+          ny = y - 66 - 14 * k;
+        this.fade(Math.min(1, note.life * 3), () => {
+          this.box(x - 34, ny - 19, 68, 38, '#050f20f0', col, 9, 1.6);
+          this.text(Math.ceil(cd) + 's', x, ny, 23, col, 'JostBold');
+        });
+      }
       this.box(x - 52, y - 29, 24, 24, '#111d2c', ready ? col : '#727378', 4, 1.25);
       this.text(i + 1, x - 40, y - 17, 16, IVORY, 'JostBold');
       const font = 'JostBold',
@@ -202,7 +226,7 @@ export class Interface extends Arena {
         msg,
         color
       } = this.announce;
-      this.fade(Math.min(life * 2, (2.3 - life) * 3), () => this.banner(msg + ' approaches', color, 668));
+      this.fade(Math.min(life * 2, (2.3 - life) * 3), () => this.banner(this.announce.plain ? msg : msg + ' approaches', color, 668));
     } else if (this.toast) {
       const {
         text,
@@ -213,8 +237,6 @@ export class Interface extends Arena {
       this.fade(Math.min(life * 4, (max - life) * 8), () => this.banner(text, color, 684));
     } else if (r.elapsed < 9 && r.words === 0 && r.level === 0 && !r.input) {
       this.banner('Type a monster’s word to attack', IVORY, 675, 'keyboard');
-    } else if (r.elapsed < 17 && r.words >= 1 && r.level === 0 && !r.input && r.levelKills < 5) {
-      this.banner('Type a spell below or press 1–5', MINT, 684);
     } else if (this.error && !r.lock) this.banner('Start with a glowing word', RED, 680);
   }
 

@@ -333,7 +333,7 @@ export class Orchestra {
       this.scene = state;
     }
     if (this.next < a.currentTime - .1) this.next = a.currentTime;
-    let step = battle ? [.34, .30, .263][level] : .46;
+    let step = battle ? Math.max(.19, .34 - .017 * level) : .46;
     while (this.next < a.currentTime + .10) {
       const b = this.beat++,
         idx = b % 8,

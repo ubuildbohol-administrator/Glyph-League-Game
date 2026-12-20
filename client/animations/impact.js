@@ -3,6 +3,8 @@
 import { sin, cos, clamp, ease, PI, CX, CY } from '../../engine/math.js';
 import { WHITE, IVORY, MINT } from '../paint.js';
 import { furrow, wormCorpse } from './burrow.js';
+import { drawDissolve, castShadow } from './dissolve.js';
+import { drawColossus } from './colossus.js';
 
 // What each creature is made of decides what flies out when it is hit.
 const MATTER = {
@@ -15,7 +17,8 @@ const MATTER = {
   titan: { kind: 'stone', col: '#7fd8e6', spark: '#d6fdff' },
   miniboss: { kind: 'metal', col: '#7d0c12', spark: '#ffb357' },
   boss: { kind: 'blood', col: '#7a0a1f' },
-  burrower: { kind: 'ichor', col: '#b5651d' }
+  burrower: { kind: 'ichor', col: '#b5651d' },
+  thrall: { kind: 'blood', col: '#8e0f16' }
 };
 // Footfalls per second for creatures that walk on legs; the rest hover, fly or slither.
 export const GAIT = { tank: 1.25, titan: .95, miniboss: 1.1 };
@@ -216,6 +219,7 @@ export function step(p, dt) {
   p.stains = p.stains.filter(s => s.age < s.life);
 
   for (const b of p.corpses) {
+    if (b.dissolve) b.age += dt;
     if (!b.falling) continue;
     b.age += dt;
     b.vz -= GRAVITY * dt;
@@ -262,8 +266,12 @@ export function step(p, dt) {
       }
     }
     if (u.fxv || u.fxp) {
-      u.fxv += (-260 * u.fxp - 22 * u.fxv) * dt;
-      u.fxp += u.fxv * dt;
+      // Fixed small steps: one long frame (lag, a background tab) would otherwise blow the stiff spring up.
+      for (let left = dt; left > 0; left -= 1 / 60) {
+        const h = Math.min(left, 1 / 60);
+        u.fxv += (-260 * u.fxp - 22 * u.fxv) * h;
+        u.fxp += u.fxv * h;
+      }
       if (Math.abs(u.fxp) < .05 && Math.abs(u.fxv) < 1) u.fxp = u.fxv = 0;
     }
     if (u.fxFlash) u.fxFlash = Math.max(0, u.fxFlash - dt);
@@ -344,6 +352,8 @@ export function drawAirborne(p) {
 export function drawCorpse(p, b) {
   const u = b.u,
     w = u.size * (1 + .061 * sin(u.a) * u.r);
+  if (b.dissolve) return drawDissolve(p, b);
+  if (u.anchored) return drawColossus(p, u, b.falling ? clamp(b.age / b.life) : 0);
   if (!b.falling) return p.enemy(u); // Still standing until the bolt lands.
   if (u.type === 'burrower') return wormCorpse(p, b);
   const foot = w * .36,
@@ -351,6 +361,7 @@ export function drawCorpse(p, b) {
   p.c.save();
   p.alpha(k);
   p.oval(b.x, b.y + w * .4, w * .42, w * .1, '#0008198c');
+  if (!b.landed) castShadow(p, u, w, b.x, b.y, .3);
   p.group(b.x, b.y + foot - b.z, b.angle);
   p.sprite(u.sprite, 0, -foot, w, b.flip);
   p.whiteSprite(u.sprite, 0, -foot, w, b.flip, 0, clamp((u.fxFlash || 0) / .2));

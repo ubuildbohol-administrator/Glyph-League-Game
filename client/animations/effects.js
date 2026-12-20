@@ -1,6 +1,7 @@
 import { sin, cos, clamp, ease, PI, TAU, CX, CY, rng } from '../../engine/math.js';
 import { SKILLS } from '../../engine/catalog.js';
 import { GOLD, MINT, IVORY, RED, WHITE, Painter } from '../paint.js';
+import { dissolver, bars } from './dissolve.js';
 import { away, launch, spill, corpse, fall, step, drawStains, drawAirborne, stain, puff, sounding } from './impact.js';
 import { lightning, freeze, gale, nova, ripple, stepSpells, drawSpellsFloor, drawSpellsAir, groundDistance, NOVA_SPEED } from './spells.js';
 import { erupt } from './burrow.js';
@@ -147,12 +148,31 @@ export class BattleFX extends Painter {
         this.burst(data.x, data.y, data.color, 45);
         s.cue('boss');
         break;
+      case 'summon':
+        data.u.roar = 1;
+        this.shake = Math.max(this.shake, 7);
+        this.say(data.u.name + ' summons ' + data.n + ' thralls', RED, 1.2);
+        s.cue('erupt');
+        break;
+      case 'eclipse':
+        data.roar = .6;
+        this.say('Darkness. Only words inside your light can be typed', '#fff1c4', 2.2);
+        s.cue('boss');
+        break;
+      case 'enrage':
+        data.roar = 1;
+        this.shake = 12;
+        this.announce = { msg: data.name + ' is enraged', life: 2.3, color: RED, plain: true };
+        this.burst(data.x, data.y, RED, 60, 1.4);
+        s.cue('thunder');
+        s.cue('erupt');
+        break;
       case 'smite':
-        this.zap(data.x, data.y, CX, CY, '#ff6842');
-        this.shake = 10;
-        this.hurt = .55;
+        this.zap(data.u.x, data.u.y, CX, CY, '#ff6842');
+        this.shake = 6 + data.lost * 4;
+        this.hurt = .3 + data.lost * .15;
         this.emit('score', CX, CY - 80, RED, .9, {
-          num: '−2 HP'
+          num: '−' + bars(data.lost) + ' HP'
         });
         this.say('Hit the guardian to interrupt its attack', RED, 1.4);
         s.cue('thunder');
@@ -225,6 +245,7 @@ export class BattleFX extends Painter {
         {
           const shot = this.shots.find(f => f.u === data.u),
             body = corpse(data.u, !!shot);
+          if (data.u.anchored) body.life = 2.4;
           this.corpses.push(body);
           if (shot) shot.events.push(['kill', data, body]);else this.impact(data.u, data, body);
           break;
@@ -236,6 +257,7 @@ export class BattleFX extends Painter {
             pts
           } = data;
           const big = u.guardian;
+          if (!pts) break; // Thralls crumbling with their colossus.
           if (u.type !== 'burrower') this.emit('echo', u.x, u.y, u.color, .33, {
             sprite: u.sprite,
             size: u.size
@@ -311,16 +333,19 @@ export class BattleFX extends Painter {
           break;
         }
       case 'blocked':
-        this.say(data.reason, SKILLS[data.i].color, 1.25);
+        // Cooling spells show their seconds left on the spell itself.
+        if (r.timers[data.i] > 0) this.skillNote = { i: data.i, life: 1.3 };else this.say(data.reason, SKILLS[data.i].color, 1.25);
         s.cue('miss');
         break;
       case 'hurt':
-        this.shake = 10;
-        this.hurt = .50;
-        this.burst(CX, CY, RED, 34);
+        // Heavier monsters hit harder: more shake, more red, more blood.
+        this.shake = 4 + data.lost * 5;
+        this.hurt = .25 + data.lost * .18;
+        this.burst(CX, CY, RED, 16 + data.lost * 18);
         this.emit('score', CX, CY - 80, RED, .9, {
-          num: '−1 HP'
+          num: '−' + bars(data.lost) + ' HP'
         });
+        if (!data.u.guardian) this.corpses.push(dissolver(data.u, data.lost));
         s.cue('hurt');
         break;
       case 'reflect':
@@ -416,9 +441,11 @@ export class BattleFX extends Painter {
   updateFx(dt) {
     this.clock += dt;
     step(this, dt);
+    const boss = this.run?.boss;
+    if (boss?.roar) boss.roar = Math.max(0, boss.roar - dt * .7);
     stepSpells(this, dt);
     for (const k of ['casting', 'power', 'hurt', 'error', 'skillLight', 'flash', 'healing']) this[k] = Math.max(0, this[k] - dt);
-    for (const k of ['toast', 'announce']) if (this[k] && (this[k].life -= dt) < 0) this[k] = null;
+    for (const k of ['toast', 'announce', 'skillNote']) if (this[k] && (this[k].life -= dt) < 0) this[k] = null;
     this.shake *= Math.exp(-dt * 9);
     for (let f of this.effects) f.age += dt;
     for (let f of this.strikes) f.age += dt;

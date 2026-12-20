@@ -78,7 +78,7 @@ test('Registration, case insensitive names, sign-in requirement and identity iso
   }, start, 409);
   await api('start', one, begin, start + 200, 429);
 });
-test('Three arenas, relic carry, daily reset and receipt retries', async t => {
+test('Arena chain, relic carry, daily reset and receipt retries', async t => {
   const api = setup(t);
   await api('register', one, {
     name: 'Nightfall'
@@ -97,7 +97,7 @@ test('Three arenas, relic carry, daily reset and receipt retries', async t => {
       events,
       duration
     } = play(ticket.challenge);
-    assert.equal(run.state, stage === 3 ? 'won' : 'clear');
+    assert.equal(run.state, 'clear');
     assert.equal(run.relics.length, stage - 1);
     const body = {
       id: ticket.id,
@@ -117,11 +117,6 @@ test('Three arenas, relic carry, daily reset and receipt retries', async t => {
     assert.equal(outcome.overall.score, points);
     prev = ticket.id;
   }
-  await api('start', one, {
-    ...begin,
-    prior: prev,
-    relic: 0
-  }, now, 409);
   const daily = await api('board&period=today', null, undefined, now + 86400000);
   assert.equal(daily.total, 0);
   const best = await api('board&period=all', null, undefined, now + 86400000);
@@ -218,16 +213,16 @@ test('Superhuman sustained typing and instant reactions are rejected, ordinary p
   const human = play(challenge);
   assert.ok(replay(challenge, human.events, human.duration).arena.score > 0);
 });
-test('Sunbreaker kills Golems in one word and takes the Eclipse King from 9 words to 7', () => {
+test('Sunbreaker kills Golems in one word and takes the Devourer from 22 words to 17', () => {
   const words = (relics, type) => {
-    const run = new Run(1, 7, () => {}, 2);
+    const run = new Run(1, 7, () => {}, 9);
     run.relics = relics;
     const foe = run.spawn(type, 0, .9);
     let n = 0;
     while (foe.live) run.hit(foe, run.sunbreak(foe)), n++;
     return n;
   };
-  assert.deepEqual([words([], 'boss'), words(['Sunbreaker'], 'boss')], [9, 7]);
+  assert.deepEqual([words([], 'boss'), words(['Sunbreaker'], 'boss')], [22, 17]);
   assert.deepEqual([words([], 'tank'), words(['Sunbreaker'], 'tank')], [2, 1]);
   assert.equal(words(['Sunbreaker'], 'basic'), 1);
 });
@@ -248,4 +243,70 @@ test('A Deepmaw cannot be targeted underground and surfaces halfway in with a fr
   run.clear();
   run.letter(maw.word[0]);
   assert.equal(run.lock, maw);
+});
+
+test('Stage I is clearable at 100 WPM but stage X overwhelms the same typist', () => {
+  const bot = level => {
+    const run = new Run(1, 7, () => {}, level);
+    for (let tick = 0; tick < LIMIT && run.state === 'active'; tick++) {
+      if (tick % 7 === 0) {
+        const unit = run.lock || run.nearest().find(u => u.age >= .25);
+        if (unit) input(run, unit.word[run.input.length]);
+      }
+      run.update(1 / 60);
+    }
+    return run.state;
+  };
+  assert.equal(bot(0), 'clear');
+  assert.equal(bot(9), 'lost');
+});
+
+test('Friend duel: open, join, ready up, shared start and keystrokes relayed to the other seat', async t => {
+  const api = setup(t);
+  const host = await api('duel-open', null, { stage: 4, name: 'Ana' }, start);
+  assert.equal(host.seat, 'a');
+  assert.equal(host.stage, 4);
+  assert.equal(host.foe.joined, false);
+  const guest = await api('duel-join', null, { code: host.code, name: 'Ben' }, start + 10);
+  assert.equal(guest.seat, 'b');
+  await api('duel-join', null, { code: host.code }, start + 20, 409);
+  await api('duel-sync', null, { code: host.code, secret: 'nope' }, start + 30, 403);
+  let a = await api('duel-sync', null, { code: host.code, secret: host.secret, ready: true }, start + 40);
+  assert.equal(a.round, 0);
+  assert.equal(a.foe.name, 'Ben');
+  const b = await api('duel-sync', null, { code: host.code, secret: guest.secret, ready: true }, start + 50);
+  assert.equal(b.round, 1);
+  assert.equal(b.start, start + 50 + 4000);
+  assert.equal(b.me.ready, false);
+  await api('duel-sync', null, { code: host.code, secret: host.secret, round: 1, tick: 90, events: [[60, 'x'], [80, 'y']], seen: 0 }, start + 5000);
+  await api('duel-sync', null, { code: host.code, secret: host.secret, round: 1, tick: 120, events: [[70, 'z']], seen: 0 }, start + 5100, 400);
+  const seen = await api('duel-sync', null, { code: host.code, secret: guest.secret, round: 1, tick: 30, events: [], seen: 0 }, start + 5200);
+  assert.equal(seen.foe.events, '60,x;80,y;');
+  assert.equal(seen.foe.tick, 90);
+  const later = await api('duel-sync', null, { code: host.code, secret: guest.secret, round: 1, tick: 40, events: [], seen: seen.foe.length }, start + 5300);
+  assert.equal(later.foe.events, '');
+});
+
+test('Every third stage is a colossus that stays put, summons swarms, darkens the arena and ends the stage when felled', () => {
+  const seen = [];
+  const run = new Run(1, 5, (e, d) => seen.push(e), 2);
+  assert.equal(run.units.length, 0, 'the arena opens empty');
+  let ticks = 0;
+  while (!run.dark && ticks++ < 60 * 20) run.update(1 / 60);
+  const boss = run.boss;
+  assert.ok(boss.anchored && boss.r === 1, 'the colossus never walks');
+  assert.ok(seen.includes('summon') && run.units.some(u => u.type === 'thrall' && u.y > boss.y), 'thralls appear below it');
+  // In the dark only words inside the mage's light can be targeted.
+  const far = run.units.find(u => u.type === 'thrall' && u.r > .55);
+  if (far && !run.units.some(u => u !== far && u.word[0] === far.word[0] && run.visible(u))) {
+    run.letter(far.word[0]);
+    assert.notEqual(run.lock, far);
+    run.clear();
+  }
+  while (boss.hp * 2 > boss.max) run.hit(boss);
+  run.update(1 / 60);
+  assert.ok(seen.includes('enrage'), 'it enrages at half health');
+  while (boss.live) run.hit(boss);
+  assert.equal(run.state, 'clear');
+  assert.equal(run.units.filter(u => u.live).length, 0, 'its swarm crumbles with it');
 });

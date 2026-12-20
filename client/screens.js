@@ -1,5 +1,5 @@
 import { sin, cos, clamp, smooth, ease, TAU } from '../engine/math.js';
-import { STAGES, RELICS } from '../engine/catalog.js';
+import { STAGES, relicsFor } from '../engine/catalog.js';
 import { DIM, GOLD, MINT, IVORY, WHITE } from './paint.js';
 import { Interface, numeral } from './interface.js';
 import { scoreLine } from '../engine/match.js';
@@ -112,8 +112,8 @@ export class Screens extends Interface {
         if (i !== 4) this.line([x + 97, 303, x + 97, 367], '#87795e70');
       }
       if (clear) {
-        this.text('Choose a relic for the rest of your run', 800, 427, 26, GOLD, 'JostBold');
-        for (let [i, item] of RELICS[r.level].entries()) {
+        this.text(r.level < 2 ? 'Choose a relic for the rest of your run' : 'Choose a boon for the next arena', 800, 427, 26, GOLD, 'JostBold');
+        for (let [i, item] of relicsFor(r.level).entries()) {
           const x = 800 + (i - 1) * 342,
             y = 560;
           const hot = this.area('relic' + i, x - 159, y - 92, 318, 184);

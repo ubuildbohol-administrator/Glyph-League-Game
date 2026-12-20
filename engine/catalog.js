@@ -1,22 +1,16 @@
-const STAGES = [{
-  name: 'Moonlit Shrine',
-  key: 'moon',
-  numeral: 'I',
-  tint: '#79f5ec',
-  line: 'Banish the Crystal Titan before the bell.'
-}, {
-  name: 'Ember Citadel',
-  key: 'ember',
-  numeral: 'II',
-  tint: '#ffad5c',
-  line: 'Interrupt the Ash Knight before he unleashes his flames.'
-}, {
-  name: 'Astral Eclipse',
-  key: 'astral',
-  numeral: 'III',
-  tint: '#cca8ff',
-  line: 'Break the Eclipse King’s curse in sixty seconds.'
-}];
+// Ten arenas on three terrains (theme 0 moon, 1 ember, 2 astral). Stage X is built to outpace any human.
+const STAGES = [
+  ['Moonlit Shrine', 'I', 0, '#79f5ec', 'Banish the Crystal Titan before the bell.'],
+  ['Ember Citadel', 'II', 1, '#ffad5c', 'Interrupt the Ash Knight before he unleashes his flames.'],
+  ['Astral Eclipse', 'III', 2, '#cca8ff', 'Break the Eclipse King’s curse in sixty seconds.'],
+  ['Drowned Sanctum', 'IV', 0, '#5fb8ff', 'The Abyssal Titan rises from black water.'],
+  ['Ashen Foundry', 'V', 1, '#ff6a3d', 'The Cinder Warlord forges a burning horde.'],
+  ['Void Observatory', 'VI', 2, '#9d7bff', 'The Starless King swallows the light.'],
+  ['Bone Cathedral', 'VII', 0, '#d9e6ff', 'The Ossuary Colossus wakes the dead.'],
+  ['Infernal Throne', 'VIII', 1, '#ff3b3b', 'The Hellforged Knight never stops charging.'],
+  ['Shattered Heavens', 'IX', 2, '#ff8af2', 'The Fallen Seraph tears the sky apart.'],
+  ['The Endless Night', 'X', 2, '#ff2d55', 'The Devourer. Nobody has seen the dawn.']
+].map(([name, numeral, theme, tint, line]) => ({ name, numeral, theme, key: ['moon', 'ember', 'astral'][theme], tint, line }));
 const MODES = [{
   name: 'Apprentice',
   pace: 1.32,
@@ -40,37 +34,38 @@ const SKILLS = [{
   word: 'chain',
   title: 'Chain Lightning',
   color: '#81eaff',
-  cd: 8,
+  cd: 14,
   desc: 'Strike up to three foes, nearest first.'
 }, {
   word: 'frost',
   title: 'Deep Freeze',
   color: '#a8beff',
-  cd: 11,
+  cd: 20,
   desc: 'Stop every enemy for 3 seconds.'
 }, {
   word: 'gale',
   title: 'Wind Burst',
   color: '#6df4b6',
-  cd: 13,
+  cd: 18,
   desc: 'Push the entire horde away.'
 }, {
   word: 'ward',
   title: 'Aegis',
   color: '#ffd574',
-  cd: 8,
+  cd: 24,
   charge: 10,
   desc: 'Reflect incoming enemies for 6 seconds.'
 }, {
   word: 'nova',
   title: 'Shockwave',
   color: '#ffa381',
-  cd: 8,
+  cd: 24,
   charge: 10,
   desc: 'Hit every foe and repel survivors.'
 }];
 const TYPES = {
   basic: {
+    damage: .25,
     name: 'Shade',
     sprite: 1,
     hp: 1,
@@ -80,6 +75,7 @@ const TYPES = {
     value: 100
   },
   fast: {
+    damage: .5,
     name: 'Firewing',
     sprite: 2,
     hp: 1,
@@ -89,6 +85,7 @@ const TYPES = {
     value: 130
   },
   tank: {
+    damage: 1,
     name: 'Golem',
     sprite: 3,
     hp: 2,
@@ -98,6 +95,7 @@ const TYPES = {
     value: 250
   },
   splitter: {
+    damage: .5,
     name: 'Soulflame',
     sprite: 4,
     hp: 1,
@@ -107,6 +105,7 @@ const TYPES = {
     value: 155
   },
   shard: {
+    damage: .25,
     name: 'Wisp',
     sprite: 4,
     hp: 1,
@@ -116,6 +115,7 @@ const TYPES = {
     value: 60
   },
   evolver: {
+    damage: .75,
     name: 'Oracle',
     sprite: 5,
     hp: 1,
@@ -126,6 +126,7 @@ const TYPES = {
   },
   // Tunnels unseen at more than twice walking speed, then bursts up halfway in.
   burrower: {
+    damage: 1.5,
     name: 'Deepmaw',
     sprite: 3,
     hp: 1,
@@ -135,7 +136,19 @@ const TYPES = {
     value: 180,
     burrow: true
   },
+  // Summoned in swarms by the colossus on boss stages: short words, but many at once.
+  thrall: {
+    damage: .25,
+    name: 'Thrall',
+    sprite: 1,
+    hp: 1,
+    size: 86,
+    time: 9.5,
+    color: '#ff5470',
+    value: 70
+  },
   titan: {
+    damage: 2,
     name: 'Crystal Titan',
     sprite: 3,
     hp: 4,
@@ -147,6 +160,7 @@ const TYPES = {
     chargeTime: 11
   },
   miniboss: {
+    damage: 2.5,
     name: 'Ash Knight',
     sprite: 6,
     hp: 6,
@@ -158,6 +172,7 @@ const TYPES = {
     chargeTime: 9
   },
   boss: {
+    damage: 3,
     name: 'Eclipse King',
     sprite: 7,
     hp: 9,
@@ -199,29 +214,42 @@ const RELICS = [[{
   icon: 'nova',
   color: '#ff9bc7',
   desc: 'Earn twice the charge per kill for Ward and Nova.'
+}], [{
+  title: 'Mending',
+  icon: 'heart',
+  color: '#83efae',
+  desc: 'Restore 4 health.'
+}, {
+  title: 'Bulwark',
+  icon: 'ward',
+  color: '#ffd574',
+  desc: 'Gain 2 maximum health.'
+}, {
+  title: 'Overcharge',
+  icon: 'gem',
+  color: '#ffb244',
+  desc: 'Start the next arena fully charged.'
 }]];
+// Relic offer after clearing a stage. From stage III on, the stackable boons repeat.
+const relicsFor = level => RELICS[Math.min(level, 2)];
 
 // Fixed ranked balance. Practice can change speed and word length.
-const WAVES = [{
-  guardian: 'titan',
-  intro: 16,
-  delay: 2.52,
-  length: 5,
-  guardLength: 8,
-  types: ['basic', 'basic', 'fast', 'basic', 'tank', 'burrower', 'fast', 'basic']
-}, {
-  guardian: 'miniboss',
-  intro: 14,
-  delay: 2.29,
-  length: 6,
-  guardLength: 10,
-  types: ['basic', 'fast', 'basic', 'tank', 'burrower', 'splitter', 'basic', 'fast', 'basic', 'tank']
-}, {
-  guardian: 'boss',
-  intro: 12,
-  delay: 2.07,
-  length: 7,
-  guardLength: 12,
-  types: ['basic', 'fast', 'evolver', 'burrower', 'tank', 'basic', 'fast', 'splitter', 'evolver', 'burrower', 'tank', 'fast']
-}];
-export { STAGES, WAVES, TYPES, SKILLS, RELICS, MODES };
+// speed scales walking pace, lunge is how hard minions surge forward, charge is the guardian's ring in seconds.
+const wave = (guardian, title, intro, delay, length, guardLength, guardHP, charge, speed, lunge, types) => ({ guardian, title, intro, delay, length, guardLength, guardHP, charge, speed, lunge, types });
+const WAVES = [
+  wave('titan', 'Crystal Titan', 16, 2.3, 5, 8, 4, 11, 1, 0, ['basic', 'basic', 'fast', 'basic', 'tank', 'burrower', 'fast', 'basic']),
+  wave('miniboss', 'Ash Knight', 14, 2.05, 6, 10, 6, 9, 1.06, 0, ['basic', 'fast', 'basic', 'tank', 'burrower', 'splitter', 'basic', 'fast', 'basic', 'tank']),
+  wave('boss', 'Eclipse King', 12, 1.85, 7, 12, 9, 7.5, 1.12, .3, ['basic', 'fast', 'evolver', 'burrower', 'tank', 'basic', 'fast', 'splitter', 'evolver', 'burrower', 'tank', 'fast']),
+  wave('titan', 'Abyssal Titan', 12, 1.65, 7, 12, 10, 7, 1.2, .5, ['fast', 'burrower', 'tank', 'basic', 'fast', 'splitter', 'burrower', 'evolver', 'tank', 'fast']),
+  wave('miniboss', 'Cinder Warlord', 11, 1.48, 8, 13, 12, 6.5, 1.3, .7, ['fast', 'fast', 'tank', 'burrower', 'splitter', 'evolver', 'basic', 'tank', 'fast', 'burrower']),
+  wave('boss', 'Starless King', 10, 1.32, 8, 13, 13, 6, 1.4, .9, ['evolver', 'fast', 'burrower', 'tank', 'fast', 'splitter', 'evolver', 'tank', 'burrower', 'fast']),
+  wave('titan', 'Ossuary Colossus', 10, 1.18, 9, 14, 15, 5.5, 1.5, 1.1, ['tank', 'fast', 'burrower', 'evolver', 'tank', 'splitter', 'fast', 'burrower', 'tank', 'fast']),
+  wave('miniboss', 'Hellforged Knight', 9, 1.05, 9, 14, 16, 5, 1.62, 1.3, ['fast', 'tank', 'burrower', 'fast', 'evolver', 'tank', 'splitter', 'burrower', 'fast', 'tank']),
+  wave('boss', 'Fallen Seraph', 8, .92, 10, 15, 18, 4.5, 1.75, 1.5, ['fast', 'evolver', 'tank', 'burrower', 'fast', 'tank', 'evolver', 'burrower', 'splitter', 'fast']),
+  wave('boss', 'The Devourer', 8, .78, 11, 15, 22, 4, 1.9, 1.8, ['tank', 'fast', 'burrower', 'evolver', 'tank', 'fast', 'burrower', 'tank', 'evolver', 'fast'])
+];
+// Every third arena is a boss fight: one colossus that never walks, only summons.
+// count is thralls per swarm, every is seconds between swarms, dark is how long its eclipse lasts.
+// Felling the colossus ends the stage at once, so it carries far more words than a walking guardian.
+for (const [i, count, every, dark, guardHP] of [[2, 4, 6, 4, 16], [5, 6, 5.5, 5, 20], [8, 8, 5, 6, 24]]) Object.assign(WAVES[i], { intro: 1.2, guardHP, swarm: { count, every, dark } });
+export { STAGES, WAVES, TYPES, SKILLS, RELICS, MODES, relicsFor };

@@ -4,6 +4,8 @@ import { Run } from '../engine/simulation.js';
 import { clamp } from '../engine/math.js';
 import { HZ, PROTOCOL, makeRun, input, ACCEPTED } from '../engine/match.js';
 import { call } from './api.js';
+import { drawDuel, VIEW } from './duel.js';
+import { STAGES } from '../engine/catalog.js';
 const saveKey = 'glyph.league.preferences';
 function preferences() {
   const settings = {
@@ -46,6 +48,7 @@ export class Game extends Screens {
     this.upload = '';
     this.full = false;
     this.busy = false;
+    this.duel = null;
   }
 
   save() {
@@ -86,6 +89,32 @@ export class Game extends Screens {
     this.save();
     this.run = new Run(mode, Math.floor(Math.random() * 4294967296), (e, v) => this.onEvent(e, v), level);
     this.startArena();
+  }
+
+  // A friend duel round begins: same seed and stage for both, started together after a countdown.
+  startDuel(duel) {
+    this.duel = duel;
+    this.ranked = false;
+    this.ticket = null;
+    this.resetEffects();
+    this.run = new Run(1, duel.room.seed, (e, v) => this.onEvent(e, v), duel.room.stage);
+    this.tick = 0;
+    this.remainder = 0;
+    duel.setupFoe();
+    this.change('countdown');
+    if (this.view?.dialog.open) this.view.dismiss();
+    this.sound.cue('enter');
+  }
+
+  leaveDuel(message = '') {
+    if (!this.duel) return;
+    this.duel.close();
+    this.duel = null;
+    this.run = null;
+    this.resetEffects();
+    if (this.view?.dialog.open) this.view.dismiss();
+    this.change('title');
+    if (message) this.view?.message(message, 4000);
   }
 
   async playRanked(next = false) {
@@ -168,7 +197,8 @@ export class Game extends Screens {
   }
 
   pause() {
-    if (this.screen !== 'play' && this.screen !== 'intro') return;
+    // A duel keeps running: your friend's clock does not stop.
+    if (this.duel || this.screen !== 'play' && this.screen !== 'intro') return;
     if (this.ranked) {
       this.ranked = false;
       this.ticket = null;
@@ -181,6 +211,7 @@ export class Game extends Screens {
   act(key) {
     if (this.screen !== 'play' || !ACCEPTED.test(key)) return;
     if (this.ranked) this.log.push([this.tick, key]);
+    if (this.duel) this.duel.outbox.push([this.tick, key]);
     input(this.run, key);
     if (key === ' ' || key === '<') {
       if (this.toast?.hint) this.toast = null;
@@ -219,6 +250,17 @@ export class Game extends Screens {
       case 'pause':
         this.pause();
         break;
+      case 'versus':
+        return this.view.versus();
+      case 'duel-ready':
+        if (this.duel) this.duel.ready(!(this.duel.wantReady ?? this.duel.room.me.ready));
+        break;
+      case 'duel-prev':
+      case 'duel-next':
+        if (this.duel?.host) this.duel.stage = ((this.duel.stage ?? this.duel.room.stage) + (id === 'duel-prev' ? -1 : 1) + STAGES.length) % STAGES.length;
+        break;
+      case 'duel-leave':
+        return this.leaveDuel();
       case 'resume':
         if (this.screen === 'pause') this.change('play');
         break;
@@ -292,6 +334,11 @@ export class Game extends Screens {
       case 'play':
         if (key === 'escape') this.pause();else this.act(key === 'backspace' ? '<' : key);
         break;
+      case 'duelresult':
+        if (key === 'enter') this.choose('duel-ready');
+        if (key === 'escape') this.choose('duel-leave');
+        if (key === 'arrowleft' || key === 'arrowright') this.choose(key === 'arrowleft' ? 'duel-prev' : 'duel-next');
+        break;
       case 'pause':
         if (key === 'escape' || key === 'enter') this.choose('resume');
         if (key === 'b') this.choose('book');
@@ -311,8 +358,13 @@ export class Game extends Screens {
 
   move(e) {
     const rect = this.canvas.getBoundingClientRect();
-    const x = (e.clientX - rect.left) * 1600 / rect.width,
+    let x = (e.clientX - rect.left) * 1600 / rect.width,
       y = (e.clientY - rect.top) * 900 / rect.height;
+    // In a duel your arena is drawn scaled down; its buttons live in arena coordinates.
+    if (this.duel && this.screen === 'play') {
+      x = (x - VIEW.x) / VIEW.s;
+      y = (y - VIEW.y) / VIEW.s;
+    }
     this.pointer = {
       x,
       y,
@@ -331,7 +383,19 @@ export class Game extends Screens {
     this.since += dt;
     this.time += dt;
     const run = this.run;
-    if (this.screen === 'intro') {
+    if (this.screen === 'countdown') {
+      this.updateFx(dt);
+      this.duel.step(dt);
+      const late = this.duel.now() - this.duel.room.start;
+      if (late >= 0) {
+        this.change('play');
+        // Start on the shared clock even if this frame arrived a little late.
+        this.remainder = Math.min(HZ, late / 1000 * HZ);
+      }
+    } else if (this.screen === 'duelresult') {
+      this.updateFx(dt);
+      this.duel.step(dt);
+    } else if (this.screen === 'intro') {
       this.clock += dt * .35;
       if (this.since >= this.introTime) this.change('play');
     } else if (this.screen === 'play') {
@@ -342,13 +406,15 @@ export class Game extends Screens {
         this.remainder--;
       }
       this.updateFx(dt);
+      this.duel?.step(dt);
       if (run.state !== 'active') {
         this.change('outro');
         if (this.ranked) this.submit();
       }
     } else if (this.screen === 'outro') {
       this.updateFx(dt);
-      if (this.since >= (this.opts.low ? .36 : 1.27)) this.change('result');
+      this.duel?.step(dt);
+      if (this.since >= (this.opts.low ? .36 : 1.27)) this.change(this.duel ? 'duelresult' : 'result');
     }
     this.sound.update(this.screen, run?.level, run?.king && !run?.fallen);
   }
@@ -361,6 +427,7 @@ export class Game extends Screens {
     c.lineCap = 'round';
     c.imageSmoothingEnabled = true;
     this.regions = [];
+    if (this.duel && ['countdown', 'play', 'outro', 'duelresult'].includes(this.screen)) return drawDuel(this);
     switch (this.screen) {
       case 'title':
         this.drawTitle();

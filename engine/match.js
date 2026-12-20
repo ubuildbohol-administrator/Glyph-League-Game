@@ -4,7 +4,7 @@ import { rng } from './math.js';
 // Scores and the event clock use the same fixed step on every device.
 export const HZ = 60;
 export const LIMIT = 60 * HZ;
-export const PROTOCOL = 3;
+export const PROTOCOL = 5;
 export const ACCEPTED = /^[a-z1-5 <]$/;
 export function makeRun(challenge, notify) {
   const {

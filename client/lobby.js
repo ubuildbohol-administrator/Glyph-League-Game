@@ -1,8 +1,9 @@
 import { call } from './api.js';
 import { icon, crest } from './icons.js';
-import { MODES, STAGES, TYPES, WAVES, SKILLS, RELICS } from '../engine/catalog.js';
+import { MODES, STAGES, TYPES, WAVES, SKILLS, relicsFor } from '../engine/catalog.js';
 import { Painter } from './paint.js';
 import { portrait } from './animations/burrow.js';
+import { Duel } from './duel.js';
 const buttons = (key, text, style = 'link', symbol = '') => `<button type="button" class="${style}" data-action="${key}">${symbol ? icon(symbol) : ''}${text}</button>`;
 const control = (key, label, symbol) => `<button type="button" data-action="${key}" class="tool" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
 const encode = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", "&#39;");
@@ -19,6 +20,8 @@ export class Lobby {
     this.period = 'today';
     this.offset = 0;
     this.revision = 0;
+    // Last result per board, shown instantly while a fresh copy loads.
+    this.boards = new Map();
     root.innerHTML = `
       <div id="home" hidden>
         <header>
@@ -33,6 +36,7 @@ export class Lobby {
           <div class="actions">
             ${buttons('ranked', 'Ranked run', 'gold', 'swords')}
             ${buttons('practice', 'Practice', 'outline', 'practice')}
+            ${buttons('versus', 'Versus a friend', 'outline', 'swords')}
           </div>
           <nav>
           ${buttons('board', 'Leaderboard', 'link', 'trophy')}<b aria-hidden="true"></b>${buttons('book', 'Spellbook', 'link', 'book')}
@@ -49,6 +53,8 @@ export class Lobby {
     this.quick = root.querySelector('#touch-menu');
     this.dialog.addEventListener('close', () => {
       this.revision++;
+      // Closing the room dialog before a round starts leaves the room.
+      if (this.game.duel && this.game.screen === 'title') this.game.leaveDuel();
       this.pending = false;
       if (!this.dialog.open) this.game.canvas.focus({
         preventScroll: true
@@ -97,12 +103,16 @@ export class Lobby {
 
   async refreshBest() {
     const field = this.root.querySelector('#record');
-    field.innerHTML = icon('diamond') + '<span>Three arenas</span><i></i><span>60 seconds each</span>';
+    field.innerHTML = icon('diamond') + '<span>Ten arenas</span><i></i><span>60 seconds each</span>';
+    // Warm the board the Leaderboard button opens first, so it shows without waiting.
+    call('board', undefined, { stage: 0, period: 'today', offset: 0 }).then(d => this.boards.set('0|today|0', d), () => {});
     if (!this.me?.profile) return;
     const data = await call('board', undefined, {
       stage: 0,
-      period: 'all'
+      period: 'all',
+      offset: 0
     }).catch(() => null);
+    if (data) this.boards.set('0|all|0', data);
     if (data?.me && this.me?.profile) field.innerHTML = icon('trophy') + '<span>Personal best</span> <strong>' + format(data.me.score) + '</strong><i></i> Rank #' + data.me.position;
   }
 
@@ -133,7 +143,7 @@ export class Lobby {
       return;
     }
     const clear = r.state === 'clear';
-    const pick = clear ? RELICS[r.level].map((item, i) => buttons('relic' + i, '<b>' + item.title + '</b> · ' + item.desc, g.selected === i ? 'chosen' : 'relic')).join('') : '';
+    const pick = clear ? relicsFor(r.level).map((item, i) => buttons('relic' + i, '<b>' + item.title + '</b> · ' + item.desc, g.selected === i ? 'chosen' : 'relic')).join('') : '';
     const action = clear ? 'next' : g.ranked ? 'ranked' : r.state === 'lost' ? 'retry' : 'start';
     const label = g.upload === 'error' ? 'Retry save' : g.upload === 'waiting' ? 'Saving…' : clear ? 'Continue' : g.ranked ? 'New run' : 'Play again';
     this.quick.innerHTML = (g.ranked ? '<p>' + encode(g.submissionMessage) + '</p>' : '') + pick + buttons(action, label, 'gold') + '<div>' + buttons('board', 'Leaderboard') + buttons('home', 'Home') + '</div>';
@@ -189,7 +199,7 @@ export class Lobby {
       return this.board(true);
     }
     if (code.startsWith('stage-')) {
-      this.stage = Number(code.slice(-1));
+      this.stage = Number(code.slice(6));
       this.offset = 0;
       return this.board(true);
     }
@@ -214,7 +224,7 @@ export class Lobby {
     }
     if (code.startsWith('arena-')) {
       this.dismiss();
-      g.practice(Number(code.slice(-1)));
+      g.practice(Number(code.slice(6)));
       return;
     }
     if (code.startsWith('mode-')) {
@@ -224,6 +234,30 @@ export class Lobby {
       return;
     }
     if (code === 'enemies') return this.book(true);
+    if (code.startsWith('dstage-')) {
+      this.duelStage = Number(code.slice(7));
+      return this.versus();
+    }
+    if (code === 'duel-make' || code === 'duel-join') return this.openRoom(code);
+    if (code === 'duel-ready' && g.duel) {
+      g.duel.ready(!(g.duel.wantReady ?? g.duel.room.me.ready));
+      return this.room(true);
+    }
+    if (code === 'duel-leave') return g.leaveDuel();
+    if (code === 'duel-copy') {
+      const url = new URL('/', location.origin);
+      url.searchParams.set('duel', g.duel.code);
+      const spot = this.dialog.querySelector('.invite');
+      try {
+        await navigator.clipboard.writeText(url.href);
+        spot.textContent = 'Invite link copied';
+      } catch {
+        spot.innerHTML = '<input aria-label="Invite link" readonly value="' + encode(url.href) + '">';
+        spot.firstChild.select();
+      }
+      return;
+    }
+    if (code === 'versus') return this.versus();
     if (code === 'options' || code === 'book' || code === 'practice' || code === 'board' || code === 'account') return this[code]();
     if (code === 'ranked' && g.upload === 'error') return g.submit();
     if (code === 'ranked' && this.me?.profile) return this.rankedBrief();
@@ -296,10 +330,66 @@ export class Lobby {
 
   rankedBrief() {
     this.frame('account', 'Ranked run', `
-      <p>Three 60-second arenas. Defeat each guardian before time runs out. Everyone starts with the same daily challenge on Arcanist difficulty.</p>
-      <p><strong>Type a monster’s word to strike.</strong> Hit the guardian to interrupt its charged attack. Cast spells with 1–5.</p>
+      <p>Ten 60-second arenas, each harder than the last. Defeat each guardian before time runs out. Everyone starts with the same daily challenge on Arcanist difficulty.</p>
+      <p><strong>Type a monster’s word to strike.</strong> Hit the guardian to interrupt its charged attack.</p>
       <p class="fine">Pausing or switching tabs turns the current arena into practice. ${note}</p>
       <div class="actions">${buttons('submit-ranked', 'Enter arena', 'gold', 'swords')}${buttons('practice', 'Practice first', 'outline')}</div>`, encode(this.me.profile.name));
+  }
+
+  versus(code = '') {
+    if (this.game.duel) return this.room(true);
+    const named = this.me?.profile?.name;
+    this.duelStage ??= 0;
+    this.frame('atlas versus', 'Versus a friend', `
+      <p>Both of you fight the same monsters and words on the same clock, side by side. Survive, then outscore your friend.</p>
+      ${named ? '' : '<label>Your name<input name="duel-name" maxlength="18" placeholder="Shown to your friend"></label>'}
+      <h3>Create a room</h3>
+      <div class="tabs stages">${STAGES.map((s, i) => buttons('dstage-' + i, s.numeral, this.duelStage === i ? 'active' : '')).join('')}</div>
+      <p class="fine">Stage ${STAGES[this.duelStage].numeral} · ${STAGES[this.duelStage].name} · guardian ${WAVES[this.duelStage].title}</p>
+      <div class="actions">${buttons('duel-make', 'Create room', 'gold', 'swords')}</div>
+      <h3>Join a room</h3>
+      <div class="join"><input name="duel-code" maxlength="5" autocapitalize="characters" spellcheck="false" placeholder="ROOM CODE" value="${encode(code)}">${buttons('duel-join', 'Join', 'outline')}</div>
+      <div class="error" role="alert"></div>`, 'Challenge');
+    if (code) this.dialog.querySelector('[name=duel-name]')?.focus();
+  }
+
+  async openRoom(kind) {
+    if (this.pending) return;
+    const field = name => this.dialog.querySelector('[name=' + name + ']')?.value || '',
+      err = this.dialog.querySelector('.error');
+    this.pending = true;
+    try {
+      const body = { name: field('duel-name') };
+      const room = kind === 'duel-make' ? await call('duel-open', { ...body, stage: this.duelStage }) : await call('duel-join', { ...body, code: field('duel-code').trim().toUpperCase() });
+      const duel = new Duel(this.game, room);
+      this.game.duel = duel;
+      duel.listeners.add(() => this.room());
+      this.room(true);
+    } catch (error) {
+      if (err) err.textContent = error.message;
+    } finally {
+      this.pending = false;
+    }
+  }
+
+  // Waiting room: room code, invite link and both players' ready state. Redrawn when it changes.
+  room(force = false) {
+    const d = this.game.duel;
+    if (!d || this.game.screen !== 'title') return;
+    const r = d.room,
+      mine = d.wantReady ?? r.me.ready,
+      key = [r.foe.joined, r.foe.ready, r.foe.name, mine, r.stage, d.error].join('|');
+    if (!force && (key === this.roomKey || !this.dialog.open)) return;
+    this.roomKey = key;
+    const line = (name, state, ok) => `<div class="player-line ${ok ? 'ok' : ''}"><b>${encode(name)}</b><span>${state}</span></div>`;
+    this.frame('atlas versus', 'Room ' + encode(d.code), `
+      <p>Send your friend the code <strong>${encode(d.code)}</strong> or the invite link. When you are both ready, a 3-2-1 countdown starts you together.</p>
+      <div class="invite">${buttons('duel-copy', 'Copy invite link')}</div>
+      <p class="fine">Stage ${STAGES[r.stage].numeral} · ${STAGES[r.stage].name}</p>
+      ${line(r.me.name + ' (you)', mine ? 'Ready' : 'Not ready', mine)}
+      ${line(r.foe.joined ? r.foe.name : 'Waiting for a friend…', r.foe.joined ? (r.foe.ready ? 'Ready' : 'Not ready') : '', r.foe.ready)}
+      <div class="actions">${buttons('duel-ready', mine ? 'Not ready' : 'Ready', mine ? 'outline' : 'gold', mine ? '' : 'swords')}${buttons('duel-leave', 'Leave room', 'link')}</div>
+      <div class="error" role="alert">${encode(d.error || '')}</div>`, 'Versus');
   }
 
   practice() {
@@ -309,9 +399,9 @@ export class Lobby {
       <div class="maps">${STAGES.map((s, i) => {
       const boss = TYPES[WAVES[i].guardian],
         len = WAVES[i].guardLength + [-3, 0, 2][this.game.opts.mode];
-      return `<button class="map map${i}" data-action="arena-${i}">
+      return `<button class="map map${s.theme}" data-action="arena-${i}">
           <span class="chapter">Stage ${s.numeral}</span>${menuArt(boss.sprite)}
-          <span class="arena-name">${s.name}</span><span class="guardian">${boss.name}</span>
+          <span class="arena-name">${s.name}</span><span class="guardian">${WAVES[i].title}</span>
           <small>${len}–${len + 1} letter boss words</small></button>`;
     }).join('')}</div>`, 'Training grounds');
   }
@@ -327,8 +417,8 @@ export class Lobby {
   book(enemies = false) {
     this.frame('manual', enemies ? 'Bestiary' : 'Spellbook', `
       <div class="tabs">${buttons('book', 'Spells', enemies ? '' : 'active')}${buttons('enemies', 'Enemies', enemies ? 'active' : '')}</div>
-      ${enemies ? `<div class="bestiary">${Object.entries(TYPES).map(([key, u], i) => `<div>${key === 'burrower' ? '<canvas class="sprite worm" width="124" height="124" aria-hidden="true"></canvas>' : menuArt(u.sprite)}<span><strong>${u.name}</strong><small>${['A single word banishes it.', 'Fast flight, shorter word.', 'Two layers of armor.', 'Splits into two wisps.', 'Hunt it before it catches up.', 'Zigzags around your spells.', 'Tunnels unseen, then bursts up halfway in.', 'Stage I · 4 hits', 'Stage II · 6 hits', 'Stage III · 9 hits'][i]}</small></span></div>`).join('')}</div>
-      <p class="fine">Hit counts are for ranked play. A full guardian ring costs two health. Strike the guardian to reset it.</p>` : `<p>Type an enemy’s word to attack. The first letter selects it. Space releases the target and Backspace removes a letter.</p>
+      ${enemies ? `<div class="bestiary">${Object.entries(TYPES).map(([key, u], i) => `<div>${key === 'burrower' ? '<canvas class="sprite worm" width="124" height="124" aria-hidden="true"></canvas>' : menuArt(u.sprite)}<span><strong>${u.name}</strong><small>${['A single word banishes it.', 'Fast flight, shorter word.', 'Two layers of armor.', 'Splits into two wisps.', 'Hunt it before it catches up.', 'Zigzags around your spells.', 'Tunnels unseen, then bursts up halfway in.', 'Called in swarms by a colossus.', 'Guards stages I, IV, VII', 'Guards stages II, V, VIII', 'Colossus of III, VI, IX. Guards X.'][i]}</small></span></div>`).join('')}</div>
+      <p class="fine">Guardians grow tougher and charge faster on every stage. A full guardian ring costs two health. Strike the guardian to reset it.</p>` : `<p>Type an enemy’s word to attack. The first letter selects it. Space releases the target and Backspace removes a letter.</p>
       <div class="spell-list">${SKILLS.map((s, i) => `<div><kbd>${i + 1}</kbd><b style="color:${s.color}">${s.word}</b><span>${s.desc}</span><small>${s.charge ? '10 charge' : s.cd + ' sec'}</small></div>`).join('')}</div>
       <p class="fine">Type a spell or press its number. Ten kills earn one Ward or Nova. Every fifth clean word raises your score multiplier. Defeat the guardian and survive 60 seconds to advance.</p>`}
     `, 'Field guide');
@@ -346,18 +436,28 @@ export class Lobby {
       offset = this.offset;
     this.frame('ranking', 'Leaderboard', `
        <div class="board-tools"><div class="tabs period">${buttons('today', 'Today', period === 'today' ? 'active' : '')}${buttons('all', 'All time', period === 'all' ? 'active' : '')}</div><div class="sharing">${buttons('share', 'Copy challenge link')}</div></div>
-       <div class="tabs stages">${['Overall', ...STAGES.map(s => s.name)].map((s, i) => buttons('stage-' + i, s, stage === i ? 'active' : '')).join('')}</div>
+       <div class="tabs stages">${['Overall', ...STAGES.map(s => s.numeral)].map((s, i) => buttons('stage-' + i, s, stage === i ? 'active' : '')).join('')}</div>
        <div class="table" aria-live="polite"><p>Reading scores…</p></div>
        <p class="fine">Best ${stage ? 'arena' : 'run'} per player. Ties use accuracy, then speed, then the earliest finish. Daily scores reset at 00:00 UTC.</p>`, 'Ranked play');
     const body = this.dialog.querySelector('.table'),
-      rev = this.revision;
+      rev = this.revision,
+      key = [stage, period, offset].join('|');
+    if (this.boards.has(key)) this.table(body, this.boards.get(key), period, offset);
     try {
       const result = await call('board', undefined, {
         stage,
         period,
         offset
       });
+      this.boards.set(key, result);
       if (rev !== this.revision) return;
+      this.table(body, result, period, offset);
+    } catch (error) {
+      if (rev === this.revision && !this.boards.has(key)) body.innerHTML = '<p>' + encode(error.message) + '</p>' + buttons('reload', 'Retry', 'outline');
+    }
+  }
+
+  table(body, result, period, offset) {
       const {
         entries,
         total,
@@ -377,8 +477,5 @@ export class Lobby {
       body.innerHTML = `<table><thead><tr><th>#</th><th>Player</th><th class="optional">Stage</th><th>WPM</th><th>Acc.</th><th>Score</th></tr></thead>
         <tbody>${entries.map(row).join('')}</tbody>${pin ? '<tfoot>' + row(me) + '</tfoot>' : ''}</table>
         <div class="pager">${offset > 0 ? buttons('prev', 'Previous') : '<span></span>'}<span>${offset + 1}–${offset + entries.length} of ${total}</span>${offset + 10 < total ? buttons('next', 'Next') : buttons('reload', 'Refresh')}</div>`;
-    } catch (error) {
-      body.innerHTML = '<p>' + encode(error.message) + '</p>' + buttons('reload', 'Retry', 'outline');
-    }
   }
 }

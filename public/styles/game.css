@@ -1268,3 +1268,42 @@ tfoot {
 .sprite.worm {
   background: none;
 }
+
+/* Versus rooms */
+dialog.versus h3 {
+  margin: 22px 0 10px;
+  font: 600 13px/1 Jost, sans-serif;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  color: var(--gold, #e2c27a);
+}
+dialog.versus .join {
+  display: flex;
+  gap: 10px;
+}
+dialog.versus .join input {
+  flex: 1;
+  text-transform: uppercase;
+  letter-spacing: .4em;
+  font-weight: 700;
+  text-align: center;
+}
+dialog.versus .player-line {
+  display: flex;
+  justify-content: space-between;
+  margin: 8px 0;
+  padding: 12px 16px;
+  border: 1px solid #ffffff1f;
+  border-radius: 10px;
+  background: #ffffff08;
+}
+dialog.versus .player-line.ok {
+  border-color: #6df4b680;
+  background: #6df4b612;
+}
+dialog.versus .player-line.ok span {
+  color: #6df4b6;
+}
+dialog.versus .invite input {
+  width: 100%;
+}

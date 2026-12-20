@@ -53,7 +53,10 @@ export function mount() {
       if (params.get('profile') === '1' && game.screen === 'title') {
         history.replaceState(null, '', location.pathname);
         view.account(true);
-      } else if (/^[0-3]$/.test(params.get('board')) && game.screen === 'title') {
+      } else if (/^[A-Z2-9]{5}$/.test(params.get('duel') || '') && game.screen === 'title') {
+        history.replaceState(null, '', location.pathname);
+        view.versus(params.get('duel'));
+      } else if (/^\d{1,2}$/.test(params.get('board')) && game.screen === 'title') {
         view.stage = Number(params.get('board'));
         view.period = params.get('period') === 'all' ? 'all' : 'today';
         view.board(true);
@@ -94,9 +97,9 @@ export function mount() {
       // Keep the ranked clock aligned with real time during occasional slow
       // frames. The server independently checks time at submission.
       const dt = (time - previous) / 1000;
-      const cap = game.screen === 'play' || game.screen === 'intro' || game.screen === 'outro' ? 0 : view.dialog.open ? 1 / 15 : 1 / 40;
+      const cap = ['play', 'intro', 'outro', 'countdown', 'duelresult'].includes(game.screen) ? 0 : view.dialog.open ? 1 / 15 : 1 / 40;
       if (dt >= cap) {
-        game.update(Math.min(game.ranked ? 1 : .3, dt));
+        game.update(Math.min(game.ranked || game.duel ? 1 : .3, dt));
         previous = time;
         game.render();
         if (!view.keys.hidden) view.touchPrompt();

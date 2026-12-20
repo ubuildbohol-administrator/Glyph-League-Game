@@ -1,19 +1,21 @@
 import { guardianAura } from './guardians.js';
 import { sin, cos, clamp, ease, PI, TAU, CX, CY } from '../../engine/math.js';
-import { STAGES } from '../../engine/catalog.js';
+import { STAGES, WAVES } from '../../engine/catalog.js';
 import { MINT, IVORY, RED, WHITE } from '../paint.js';
 import { BattleFX } from './effects.js';
 import { wound, drawCorpse, GAIT, stride } from './impact.js';
 import { drawTunnel, drawWorm, heading } from './burrow.js';
 import { crackle, aegis } from './spells.js';
+import { castShadow } from './dissolve.js';
+import { drawColossus } from './colossus.js';
 import { terrain, telegraph } from './terrain.js';
 export class Arena extends BattleFX {
   drawStage(scale = 1) {
     const c = this.c,
       t = this.clock,
       r = this.run,
-      lv = r.level,
-      stage = STAGES[lv];
+      stage = STAGES[r.level],
+      lv = stage.theme;
     const shake = this.opts.low ? 0 : this.shake;
     if (!this.opts.low) scale *= 1.006 + .005 * sin(t * .47);
     if (!this.opts.low && this.skillLight > 0) scale *= 1 + .022 * sin(PI * this.skillLight / .65);
@@ -28,13 +30,22 @@ export class Arena extends BattleFX {
       this.star(x, y, 19 * f, '#fff9b5', .05 * sin(t * 7));
     }
     this.vignette(.67);
+    // From stage IV the arena darkens and a blood-red rim pulses like a heartbeat.
+    const dread = clamp((r.level - 2) / 7);
+    if (dread) {
+      const beat = Math.max(0, sin(t * 2.6)) ** 6;
+      const g = c.createRadialGradient(800, 430, 240, 800, 430, 900);
+      g.addColorStop(0, '#00000000');
+      g.addColorStop(1, 'rgba(70,0,10,' + (dread * (.55 + .25 * beat)) + ')');
+      this.rect(-20, -20, 1640, 940, g);
+    }
     terrain(this, t, lv);
     if (r.ice > 0) this.rect(0, 0, 1600, 900, '#4069bb35');
     if (lv === 2) this.glow(1070 + sin(t * .3) * 400, 841, 483, '#7e2bf3', .28);
     this.ambient(t, lv);
     this.glow(CX, CY + 21, 250, '#29ddef', .34, .51);
     this.fade(.51 + .13 * sin(t * 2), () => this.seal(CX, CY + 22, 120 + sin(t * 2) * 4, .55, t * .18, MINT));
-    for (let i = 0; i < lv; i++) {
+    for (let i = 0; i < Math.min(2, r.level); i++) {
       this.fade(.21, () => {
         const rad = i ? 477 : 297,
           ratio = .51,
@@ -78,6 +89,7 @@ export class Arena extends BattleFX {
     this.hero();
     for (let b of bodies) if (b.y >= CY) draw(b);
     this.drawEffects(false);
+    this.eclipse();
     if (this.skillLight) this.glow(CX, CY, 580, this.heroCol, this.skillLight * .93);
     if (this.flash && !this.opts.low) this.fade(this.flash * .48, () => this.rect(-20, -20, 1640, 940, this.heroCol));
     if (this.hurt || r.hp <= 3) {
@@ -87,8 +99,54 @@ export class Arena extends BattleFX {
       g.addColorStop(1, 'rgba(255,21,50,' + clamp(k) + ')');
       this.rect(-10, -10, 1620, 920, g);
     }
-    if (this.screen === 'play' || this.screen === 'pause') this.labels(active.filter(u => !u.burrow));
+    if (this.screen === 'play' || this.screen === 'pause') this.labels(active.filter(u => !u.burrow && r.visible(u)));
     this.end();
+  }
+
+  // The colossus's drain beam, and its eclipse: dark everywhere but a pool of light around the mage.
+  eclipse() {
+    const r = this.run,
+      t = this.clock,
+      c = this.c,
+      boss = r.boss;
+    if (!boss?.live || !boss.fx3d) return;
+    const [mx, my] = boss.fx3d.mouth;
+    if (boss.channel > .3 && r.ice <= 0) {
+      const k = (boss.channel - .3) / .7,
+        col = boss.enraged ? '#ff2a3a' : boss.color;
+      const pts = [];
+      for (let i = 0; i <= 12; i++) {
+        const f = i / 12,
+          wob = sin(f * PI) * (9 + 14 * k) * sin(t * 37 + i * 2.1);
+        pts.push(mx + (CX - mx) * f + wob, my + (CY - 30 - my) * f);
+      }
+      this.fade(k, () => {
+        this.glow(CX, CY - 30, 70 + 60 * k, col, .5);
+        this.line(pts, col, 4 + 10 * k);
+        this.line(pts, WHITE, 1.5 + 2 * k);
+        // Light is pulled out of the mage and up into the jaw.
+        for (let i = 0; i < 10; i++) {
+          const f = (t * .9 + i / 10) % 1;
+          this.star(CX + (mx - CX) * f + sin(i * 3 + t * 5) * 10, CY - 30 + (my - CY + 30) * f, 4 + 3 * k, IVORY, t * 3 + i);
+        }
+      });
+    }
+    if (r.dark > 0) {
+      const span = WAVES[r.level].swarm?.dark || 1,
+        f = Math.min(1, r.dark * 2, (span - r.dark) * 2);
+      c.save();
+      c.translate(CX, CY);
+      c.scale(1, 154 / 338);
+      const g = c.createRadialGradient(0, 0, 285, 0, 0, 350);
+      g.addColorStop(0, 'rgba(2,0,8,0)');
+      g.addColorStop(1, 'rgba(2,0,8,' + .94 * f + ')');
+      c.fillStyle = g;
+      c.fillRect(-2400, -4000, 4800, 8000);
+      c.restore();
+      this.fade(f * (.45 + .15 * sin(t * 4)), () => this.oval(CX, CY, 338, 154, '#fff1c4', 1.6));
+      // Its eyes still burn through the dark.
+      for (const [x, y] of boss.fx3d.eyes) this.glow(x, y, 26, boss.enraged ? '#ff2236' : '#fff1c4', f);
+    }
   }
 
   hero() {
@@ -146,6 +204,10 @@ export class Arena extends BattleFX {
 
   enemy(u) {
     if (u.burrow) return drawTunnel(this, u, this.clock);
+    if (u.anchored) {
+      u.fx3d = drawColossus(this, u);
+      return;
+    }
     const t = u.walk,
       freeze = this.run.ice > 0,
       focus = this.run.lock === u;
@@ -181,6 +243,7 @@ export class Arena extends BattleFX {
         }
       });
     }
+    castShadow(this, u, w * grow, u.x, y);
     this.oval(u.x, u.y + w * .4, w * .42, w * .103, '#0008198c');
     this.glow(u.x, u.y, w * 1.13, col, focus ? .59 : .36);
     this.glow(u.x, u.y + w * .39, w * .75, col, .43, .28);
@@ -200,6 +263,26 @@ export class Arena extends BattleFX {
     }
     const lean = crawl * ((u.x > CX ? -.24 : .24) + .08 * sin(t * 1.7 + u.phase));
     const tilt = (u.type === 'fast' ? -.16 * cos(u.a) + .071 * wave : legs ? .06 * sin(s) : .045 * wave) * (1 - crawl * .6) + lean;
+    // Later stages: a crimson miasma clings to every foe, and minions streak forward when they lunge.
+    const dread = clamp((this.run.level - 2) / 7);
+    if (dread) {
+      this.glow(0, w * .1, w * .85, '#ff0a2a', dread * (.22 + .1 * sin(this.clock * 3 + u.phase)), .3);
+      for (let i = 0; i < 5; i++) {
+        const k = (this.clock * .5 + i / 5 + u.phase) % 1;
+        this.fade(dread * sin(k * PI) * .5, () => this.oval(sin(i * 2.4 + u.phase) * w * .3, w * (.35 - k * .7), w * (.09 + k * .12), w * (.07 + k * .09), '#12000a'));
+      }
+      this.fade(dread * (.7 + .3 * sin(this.clock * 7 + u.phase)), () => {
+        for (const side of [-1, 1]) this.glow(side * w * .07, -w * .13, w * .07, '#ff2236', 1, .2);
+      });
+    }
+    const lunge = u.guardian ? 0 : WAVES[this.run.level].lunge * Math.max(0, sin(u.walk * 1.7 + u.phase)) ** 12;
+    if (lunge > .12 && !freeze) {
+      const dx = u.x - CX, dy = u.y - CY, d = Math.hypot(dx, dy) || 1;
+      for (let i = -2; i <= 2; i++) {
+        const ox = -dy / d * i * w * .09, oy = dx / d * i * w * .09;
+        this.fade(Math.min(1, lunge) * (.8 - Math.abs(i) * .2), () => this.line([ox, oy, ox + dx / d * w * .9 * lunge, oy + dy / d * w * .9 * lunge], '#ff3048', 2.4));
+      }
+    }
     guardianAura(this, u, w);
     if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear);else this.sprite(u.sprite, 0, 0, w, u.x > CX, tilt);
     if (hurt) this.glow(0, w * .12, w * .5, '#ff1a2e', .1 + .12 * hurt * (.6 + .4 * sin(this.clock * 6)));
