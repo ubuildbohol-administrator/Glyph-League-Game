@@ -1,0 +1,381 @@
+import { call } from './api.js';
+import { icon, crest } from './icons.js';
+import { MODES, STAGES, TYPES, WAVES, SKILLS, RELICS } from '../engine/catalog.js';
+const buttons = (key, text, style = 'link', symbol = '') => `<button type="button" class="${style}" data-action="${key}">${symbol ? icon(symbol) : ''}${text}</button>`;
+const control = (key, label, symbol) => `<button type="button" data-action="${key}" class="tool" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
+const encode = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", "&#39;");
+const menuArt = i => `<span class="sprite s${i}" aria-hidden="true"></span>`;
+const format = n => n.toLocaleString('en-US');
+const note = 'Ranked games send in-game letters, spell actions and timing for score checks. Only your name and game statistics appear on the board.';
+export class Lobby {
+  constructor(game, root, resize) {
+    this.game = game;
+    this.root = root;
+    this.resize = resize;
+    this.me = null;
+    this.stage = 0;
+    this.period = 'today';
+    this.offset = 0;
+    this.revision = 0;
+    root.innerHTML = `
+      <div id="home" hidden>
+        <header>
+          <button type="button" class="identity" data-action="account"><span class="avatar">${icon('player')}</span><span id="player">Sign in</span></button>
+          <div class="tools">${control('mute', 'Toggle sound', 'sound')}${control('options', 'Settings', 'settings')}${control('fullscreen', 'Full screen', 'full')}</div>
+        </header>
+        <div class="masthead">
+          ${crest}
+          <h1>GLYPH</h1>
+          <p class="sub"><i></i>Arcane Survival<i></i></p>
+          <p class="tagline">Type the words. Defeat the guardians.</p>
+          <div class="actions">
+            ${buttons('ranked', 'Ranked run', 'gold', 'swords')}
+            ${buttons('practice', 'Practice', 'outline', 'practice')}
+          </div>
+          <nav>
+          ${buttons('board', 'Leaderboard', 'link', 'trophy')}<b aria-hidden="true"></b>${buttons('book', 'Spellbook', 'link', 'book')}
+          </nav>
+        </div>
+        <footer><div id="record"></div></footer>
+      </div>
+      <dialog aria-labelledby="dialog-title"></dialog>
+      <div role="status" aria-live="polite" id="notice" hidden></div>
+      <div id="keys" hidden></div><div id="touch-menu" hidden></div>`;
+    this.home = root.querySelector('#home');
+    this.dialog = root.querySelector('dialog');
+    this.keys = root.querySelector('#keys');
+    this.quick = root.querySelector('#touch-menu');
+    this.dialog.addEventListener('close', () => {
+      this.revision++;
+      this.pending = false;
+      if (!this.dialog.open) this.game.canvas.focus({
+        preventScroll: true
+      });
+    });
+    root.addEventListener('click', event => {
+      const button = event.target.closest('[data-action]');
+      if (!button || button.disabled) return;
+      this.dispatch(button.dataset.action);
+    });
+    this.dialog.addEventListener('submit', event => {
+      event.preventDefault();
+      this.sendAccount(event.target);
+    });
+    this.dialog.addEventListener('click', e => {
+      if (e.target === this.dialog && !this.pending) this.dismiss();
+    });
+    this.keys.innerHTML = '<output></output>' + ['qwertyuiop', 'asdfghjkl', 'zxcvbnm', '12345'].map((row, i) => '<div>' + [...row].map(ch => `<button tabindex="-1" type="button" data-key="${ch}">${i === 3 ? SKILLS[+ch - 1].word : ch}</button>`).join('') + (i === 2 ? '<button tabindex="-1" data-key="&lt;">Del</button><button tabindex="-1" data-key=" ">Clear</button>' : '') + '</div>').join('');
+    this.keys.addEventListener('pointerdown', e => {
+      if (e.target.dataset.key !== undefined) {
+        e.preventDefault();
+        game.act(e.target.dataset.key);
+      }
+    });
+  }
+
+  touchPrompt() {
+    const run = this.game.run;
+    const enemies = run.nearest().sort((a, b) => Number(!!b.guardian) - Number(!!a.guardian));
+    const label = run.lock ? run.input + ' · ' + run.lock.word.slice(run.input.length) : enemies.slice(0, 5).map(u => u.word).join('   ');
+    if (this.touchLabel !== label) {
+      this.keys.querySelector('output').textContent = label || 'Get ready';
+      this.touchLabel = label;
+    }
+  }
+
+  async refresh() {
+    try {
+      this.me = await call('me');
+    } catch {
+      this.me = null;
+    }
+    this.sync();
+    this.refreshBest();
+  }
+
+  async refreshBest() {
+    const field = this.root.querySelector('#record');
+    field.innerHTML = icon('diamond') + '<span>Three arenas</span><i></i><span>60 seconds each</span>';
+    if (!this.me?.profile) return;
+    const data = await call('board', undefined, {
+      stage: 0,
+      period: 'all'
+    }).catch(() => null);
+    if (data?.me && this.me?.profile) field.innerHTML = icon('trophy') + '<span>Personal best</span> <strong>' + format(data.me.score) + '</strong><i></i> Rank #' + data.me.position;
+  }
+
+  sync() {
+    const game = this.game;
+    this.root.querySelector('#player').textContent = this.me?.profile?.name || (this.me?.email ? 'Register name' : 'Sign in');
+    this.root.querySelector('[data-action=mute]').innerHTML = icon(game.opts.mute ? 'mute' : 'sound');
+    this.home.hidden = game.screen !== 'title';
+    this.keys.hidden = !window.matchMedia('(pointer:coarse)').matches || game.screen !== 'play';
+    this.touchMenu();
+    this.root.parentElement.dataset.screen = game.screen;
+    this.root.parentElement.dataset.reduced = String(game.opts.low);
+    this.resize();
+  }
+
+  touchMenu() {
+    const g = this.game,
+      r = g.run;
+    const show = window.matchMedia('(pointer:coarse) and (orientation:portrait)').matches;
+    this.quick.hidden = !show || !['pause', 'result', 'play'].includes(g.screen);
+    if (this.quick.hidden) return;
+    if (g.screen === 'play') {
+      this.quick.innerHTML = buttons('pause', 'Pause', 'link');
+      return;
+    }
+    if (g.screen === 'pause') {
+      this.quick.innerHTML = buttons('resume', 'Resume', 'gold') + buttons('retry', 'Retry in practice', 'link') + buttons('home', 'Title screen', 'link');
+      return;
+    }
+    const clear = r.state === 'clear';
+    const pick = clear ? RELICS[r.level].map((item, i) => buttons('relic' + i, '<b>' + item.title + '</b> · ' + item.desc, g.selected === i ? 'chosen' : 'relic')).join('') : '';
+    const action = clear ? 'next' : g.ranked ? 'ranked' : r.state === 'lost' ? 'retry' : 'start';
+    const label = g.upload === 'error' ? 'Retry save' : g.upload === 'waiting' ? 'Saving…' : clear ? 'Continue' : g.ranked ? 'New run' : 'Play again';
+    this.quick.innerHTML = (g.ranked ? '<p>' + encode(g.submissionMessage) + '</p>' : '') + pick + buttons(action, label, 'gold') + '<div>' + buttons('board', 'Leaderboard') + buttons('home', 'Home') + '</div>';
+  }
+
+  message(text, delay = 0) {
+    const item = this.root.querySelector('#notice');
+    clearTimeout(this.timer);
+    item.textContent = text;
+    item.hidden = !text;
+    if (delay) this.timer = setTimeout(() => item.hidden = true, delay);
+  }
+
+  dismiss() {
+    if (this.dialog.open) this.dialog.close();
+  }
+
+  frame(kind, title, body, kicker = 'Glyph') {
+    this.revision++;
+    this.dialog.className = kind;
+    this.dialog.innerHTML = `<section><div class="heading"><div><div class="eyebrow">${kicker}</div><h2 id="dialog-title">${title}</h2></div>
+      ${control('close', 'Close', 'close')}</div>${body}</section>`;
+    if (!this.dialog.open) this.dialog.showModal();
+    this.dialog.scrollTop = 0;
+  }
+
+  async dispatch(code) {
+    const g = this.game;
+    if (g.busy) return;
+    g.sound.wake();
+    g.sound.cue('pick');
+    if (code === 'close') return this.dismiss();
+    if (code === 'submit-ranked') {
+      this.dismiss();
+      return g.playRanked();
+    }
+    if (code === 'restore') return this.refresh().then(() => this.account(this.wantRank));
+    if (code === 'signup' || code === 'login') return this.account(this.wantRank, code);
+    if (code === 'logout') {
+      try {
+        await call('logout', {});
+        await this.refresh();
+        this.dismiss();
+        this.message('Signed out.', 1800);
+      } catch (error) {
+        this.message(error.message, 3800);
+      }
+      return;
+    }
+    if (code === 'all' || code === 'today') {
+      this.period = code;
+      this.offset = 0;
+      return this.board(true);
+    }
+    if (code.startsWith('stage-')) {
+      this.stage = Number(code.slice(-1));
+      this.offset = 0;
+      return this.board(true);
+    }
+    if (code === 'prev' || code === 'next') {
+      this.offset += code === 'prev' ? -10 : 10;
+      return this.board(true);
+    }
+    if (code === 'reload') return this.board(true);
+    if (code === 'share') {
+      const url = new URL('/', location.origin);
+      url.searchParams.set('board', String(this.stage));
+      url.searchParams.set('period', this.period);
+      const sharing = this.dialog.querySelector('.sharing');
+      try {
+        await navigator.clipboard.writeText(url.href);
+        sharing.textContent = 'Challenge link copied';
+      } catch {
+        sharing.innerHTML = '<input aria-label="Challenge link" readonly value="' + encode(url.href) + '">';
+        sharing.firstChild.select();
+      }
+      return;
+    }
+    if (code.startsWith('arena-')) {
+      this.dismiss();
+      g.practice(Number(code.slice(-1)));
+      return;
+    }
+    if (code.startsWith('mode-')) {
+      g.opts.mode = Number(code.slice(-1));
+      g.save();
+      this.practice();
+      return;
+    }
+    if (code === 'enemies') return this.book(true);
+    if (code === 'options' || code === 'book' || code === 'practice' || code === 'board' || code === 'account') return this[code]();
+    if (code === 'ranked' && g.upload === 'error') return g.submit();
+    if (code === 'ranked' && this.me?.profile) return this.rankedBrief();
+    g.choose(code);
+    if (this.dialog.className === 'options' && this.dialog.open) this.options();
+  }
+
+  account(wantRank = false, op = 'signup') {
+    this.wantRank = wantRank;
+    if (!this.me) {
+      this.frame('account', 'League offline', `<p>Play a practice arena while the score server is unavailable.</p>
+      <div class="actions">${buttons('restore', 'Reconnect', 'gold')}${buttons('practice', 'Practice', 'outline')}</div>`);
+      return;
+    }
+    const {
+      provider,
+      email,
+      profile
+    } = this.me;
+    const hosted = provider.kind === 'hosted';
+    if (profile) {
+      this.frame('account', encode(profile.name), `<p class="private">Private email</p><p class="email">${encode(email)}</p>
+        <p>${note}</p><div class="actions">${buttons('board', 'Leaderboard', 'gold', 'trophy')}
+        ${hosted ? `<a class="outline" target="_top" href="${encode(provider.signOut)}">Sign out</a>` : buttons('logout', 'Sign out', 'outline')}</div>`, 'Player profile');
+      return;
+    }
+    if (hosted && !email) {
+      this.frame('account', 'Join the league', `<p>Sign in with ChatGPT to register your email and choose your leaderboard name. Your email stays private.</p>
+        <div class="actions"><a class="gold" target="_top" href="${encode(provider.signIn)}">Sign in with ChatGPT</a>
+        ${buttons('practice', 'Practice as guest', 'outline')}</div>`, 'Ranked play');
+      return;
+    }
+    const register = hosted || op === 'signup';
+    this.frame('account', register ? 'Register a player' : 'Welcome back', `
+      <form data-op="${hosted ? 'register' : op}">
+      ${register ? `<label>Leaderboard name<input required name="name" autocomplete="nickname" minlength="3" maxlength="18" placeholder="Your public name"></label>` : ''}
+      <label>Email address<input type="email" name="email" required autocomplete="email" maxlength="254"
+        ${hosted ? 'readonly value="' + encode(email) + '"' : 'placeholder="you@example.com"'}></label>
+      ${hosted ? '' : `<label>Password<input name="password" type="password" required autocomplete="${register ? 'new-password' : 'current-password'}" minlength="12" maxlength="128" placeholder="12 characters or more"></label>`}
+      <p class="fine">${register ? note : 'Your email stays private.'}</p>
+      <div class="error" role="alert"></div>
+      <button type="submit" class="gold">${register ? 'Register' : 'Sign in'}</button>
+      ${hosted ? '' : buttons(register ? 'login' : 'signup', register ? 'Already registered? Sign in' : 'Create an account')}
+      </form>`, 'Player profile');
+    this.dialog.querySelector('input:not([readonly])')?.focus();
+  }
+
+  async sendAccount(form) {
+    if (this.pending) return;
+    const submit = form.querySelector('[type=submit]'),
+      err = form.querySelector('.error');
+    this.pending = true;
+    submit.disabled = true;
+    err.textContent = '';
+    try {
+      const data = Object.fromEntries(new FormData(form));
+      await call(form.dataset.op, data);
+      form.reset();
+      await this.refresh();
+      if (!this.me?.profile) throw new Error('Could not restore your session. Check cookies and sign in again.');
+      if (!this.dialog.open || !form.isConnected) return;
+      this.rankedBrief();
+    } catch (error) {
+      err.textContent = error.message;
+    } finally {
+      this.pending = false;
+      submit.disabled = false;
+    }
+  }
+
+  rankedBrief() {
+    this.frame('account', 'Ranked run', `
+      <p>Three 60-second arenas. Defeat each guardian before time runs out. Everyone starts with the same daily challenge on Arcanist difficulty.</p>
+      <p><strong>Type a monster’s word to strike.</strong> Hit the guardian to interrupt its charged attack. Cast spells with 1–5.</p>
+      <p class="fine">Pausing or switching tabs turns the current arena into practice. ${note}</p>
+      <div class="actions">${buttons('submit-ranked', 'Enter arena', 'gold', 'swords')}${buttons('practice', 'Practice first', 'outline')}</div>`, encode(this.me.profile.name));
+  }
+
+  practice() {
+    this.frame('atlas', 'Practice', `
+      <p>Pick a speed and a starting arena. Practice scores stay off the leaderboard.</p>
+      <div class="tabs mode">${MODES.map((m, i) => buttons('mode-' + i, m.name, this.game.opts.mode === i ? 'active' : '')).join('')}</div>
+      <div class="maps">${STAGES.map((s, i) => {
+      const boss = TYPES[WAVES[i].guardian],
+        len = WAVES[i].guardLength + [-3, 0, 2][this.game.opts.mode];
+      return `<button class="map map${i}" data-action="arena-${i}">
+          <span class="chapter">Stage ${s.numeral}</span>${menuArt(boss.sprite)}
+          <span class="arena-name">${s.name}</span><span class="guardian">${boss.name}</span>
+          <small>${len}–${len + 1} letter boss words</small></button>`;
+    }).join('')}</div>`, 'Training grounds');
+  }
+
+  options() {
+    const fields = [['mute', 'Master sound'], ['music', 'Music'], ['sfx', 'Spell sounds'], ['low', 'Reduced motion'], ['fullscreen', 'Full screen']];
+    this.frame('options', 'Settings', `<div class="switches">${fields.map(([id, label]) => {
+      const value = id === 'fullscreen' ? !!document.fullscreenElement : id === 'mute' ? !this.game.opts.mute : this.game.opts[id];
+      return `<button data-action="${id}" role="switch" aria-checked="${value}">${label}<span>${value ? 'On' : 'Off'}</span></button>`;
+    }).join('')}</div><p class="fine">Reduced motion steadies the camera and simplifies terrain effects.</p>`);
+  }
+
+  book(enemies = false) {
+    this.frame('manual', enemies ? 'Bestiary' : 'Spellbook', `
+      <div class="tabs">${buttons('book', 'Spells', enemies ? '' : 'active')}${buttons('enemies', 'Enemies', enemies ? 'active' : '')}</div>
+      ${enemies ? `<div class="bestiary">${Object.values(TYPES).map((u, i) => `<div>${menuArt(u.sprite)}<span><strong>${u.name}</strong><small>${['A single word banishes it.', 'Fast flight, shorter word.', 'Two layers of armor.', 'Splits into two wisps.', 'Hunt it before it catches up.', 'Zigzags around your spells.', 'Stage I · 4 hits', 'Stage II · 6 hits', 'Stage III · 9 hits'][i]}</small></span></div>`).join('')}</div>
+      <p class="fine">Hit counts are for ranked play. A full guardian ring costs two health. Strike the guardian to reset it.</p>` : `<p>Type an enemy’s word to attack. The first letter selects it. Space releases the target and Backspace removes a letter.</p>
+      <div class="spell-list">${SKILLS.map((s, i) => `<div><kbd>${i + 1}</kbd><b style="color:${s.color}">${s.word}</b><span>${s.desc}</span><small>${s.charge ? '10 charge' : s.cd + ' sec'}</small></div>`).join('')}</div>
+      <p class="fine">Type a spell or press its number. Ten kills earn one Ward or Nova. Every fifth clean word raises your score multiplier. Defeat the guardian and survive 60 seconds to advance.</p>`}
+    `, 'Field guide');
+  }
+
+  async board(keep = false) {
+    if (!keep) {
+      this.stage = 0;
+      this.offset = 0;
+      this.period = 'today';
+    }
+    const stage = this.stage,
+      period = this.period,
+      offset = this.offset;
+    this.frame('ranking', 'Leaderboard', `
+       <div class="board-tools"><div class="tabs period">${buttons('today', 'Today', period === 'today' ? 'active' : '')}${buttons('all', 'All time', period === 'all' ? 'active' : '')}</div><div class="sharing">${buttons('share', 'Copy challenge link')}</div></div>
+       <div class="tabs stages">${['Overall', ...STAGES.map(s => s.name)].map((s, i) => buttons('stage-' + i, s, stage === i ? 'active' : '')).join('')}</div>
+       <div class="table" aria-live="polite"><p>Reading scores…</p></div>
+       <p class="fine">Best ${stage ? 'arena' : 'run'} per player. Ties use accuracy, then speed, then the earliest finish. Daily scores reset at 00:00 UTC.</p>`, 'Ranked play');
+    const body = this.dialog.querySelector('.table'),
+      rev = this.revision;
+    try {
+      const result = await call('board', undefined, {
+        stage,
+        period,
+        offset
+      });
+      if (rev !== this.revision) return;
+      const {
+        entries,
+        total,
+        me
+      } = result;
+      if (!total) {
+        body.innerHTML = `<div class="empty">${icon('trophy')}<h3>No scores ${period === 'today' ? 'today' : 'yet'}</h3>
+          <p>Be the first to finish a ranked arena on this board.</p>
+          ${this.game.screen === 'title' ? buttons('ranked', 'Start ranked run', 'gold') : ''}</div>`;
+        return;
+      }
+      const row = r => `<tr class="${r.mine ? 'mine' : ''}"><td>${r.position}</td>
+        <th scope="row">${encode(r.name)}${r.mine ? ' <small>YOU</small>' : ''}</th>
+        <td class="optional">${STAGES[r.level - 1].numeral}${r.cleared ? ' ✓' : ''}</td>
+        <td>${r.wpm}</td><td>${r.accuracy}%</td><td>${format(r.score)}</td></tr>`;
+      const pin = me && !entries.some(r => r.mine);
+      body.innerHTML = `<table><thead><tr><th>#</th><th>Player</th><th class="optional">Stage</th><th>WPM</th><th>Acc.</th><th>Score</th></tr></thead>
+        <tbody>${entries.map(row).join('')}</tbody>${pin ? '<tfoot>' + row(me) + '</tfoot>' : ''}</table>
+        <div class="pager">${offset > 0 ? buttons('prev', 'Previous') : '<span></span>'}<span>${offset + 1}–${offset + entries.length} of ${total}</span>${offset + 10 < total ? buttons('next', 'Next') : buttons('reload', 'Refresh')}</div>`;
+    } catch (error) {
+      body.innerHTML = '<p>' + encode(error.message) + '</p>' + buttons('reload', 'Retry', 'outline');
+    }
+  }
+}

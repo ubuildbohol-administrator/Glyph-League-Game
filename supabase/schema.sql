@@ -1,0 +1,61 @@
+-- Glyph league tables for Supabase (Postgres). Safe to run more than once.
+-- Paste into Supabase > SQL Editor > New query > Run. The server also runs it at startup.
+
+create table if not exists players (
+  id text primary key,
+  email text not null unique,
+  name text not null,
+  name_key text not null unique,
+  joined bigint not null
+);
+
+-- One row per server-issued match ticket. Rows older than an hour are pruned by the server.
+create table if not exists attempts (
+  id text primary key,
+  player text not null references players(id) on delete cascade,
+  prior text unique,
+  day text not null,
+  issued bigint not null,
+  challenge text not null,
+  result text,
+  receipt text
+);
+create index if not exists recent_attempts on attempts (player, issued);
+
+-- The leaderboards: one personal best per player, period ('all' or a UTC date) and stage (0 = run total, 1-3 = arenas).
+create table if not exists standings (
+  player text not null references players(id) on delete cascade,
+  period text not null,
+  stage integer not null,
+  score integer not null,
+  level integer not null,
+  accuracy integer not null,
+  wpm integer not null,
+  kills integer not null,
+  cleared integer not null,
+  earned bigint not null,
+  primary key (player, period, stage)
+);
+create index if not exists by_board on standings (period, stage, score desc, accuracy desc, wpm desc, earned);
+
+-- Email-and-password sign-in for the Node server.
+create table if not exists credentials (
+  player text primary key references players(id) on delete cascade,
+  salt text not null,
+  derived text not null
+);
+create table if not exists sessions (
+  token_hash text primary key,
+  player text not null references players(id) on delete cascade,
+  expires bigint not null
+);
+create index if not exists expired_sessions on sessions (expires);
+
+-- Only the game server (which connects as the database owner) may touch these tables.
+-- With RLS on and no policies, Supabase's public anon/authenticated API keys can read nothing,
+-- so emails, password hashes and session digests never leak through the REST API.
+alter table players enable row level security;
+alter table attempts enable row level security;
+alter table standings enable row level security;
+alter table credentials enable row level security;
+alter table sessions enable row level security;

@@ -1,0 +1,525 @@
+import { sin, cos, clamp, ease, PI, TAU, CX, CY, rng } from '../../engine/math.js';
+import { SKILLS } from '../../engine/catalog.js';
+import { GOLD, MINT, IVORY, RED, WHITE, Painter } from '../paint.js';
+
+/* Combat events fan out into audio, transient lights and simulated debris.
+   The visual random stream never changes future words or enemy spawns. */
+const FXCOLORS = ['#7dfbff', '#a7c4ff', '#75ffbf', '#ffe293', '#ffac67'];
+export class BattleFX extends Painter {
+  constructor(c, images, opts, sound) {
+    super(c, images, opts);
+    this.sound = sound;
+    const random = rng(721);
+    this.dust = Array.from({
+      length: 155
+    }, () => [random() * 1660 - 30, random() * 920, random(), random() * TAU]);
+    this.resetEffects();
+  }
+
+  resetEffects() {
+    this.particles = [];
+    this.effects = [];
+    this.strikes = [];
+    this.toast = null;
+    this.shake = 0;
+    this.flash = 0;
+    this.hurt = 0;
+    this.error = 0;
+    this.casting = 0;
+    this.power = 0;
+    this.face = false;
+    this.skillLight = 0;
+    this.healing = 0;
+    this.heroCol = MINT;
+    this.announce = null;
+  }
+
+  emit(kind, x, y, col, life, data = {}) {
+    this.effects.push({
+      kind,
+      x,
+      y,
+      col,
+      life,
+      age: 0,
+      ...data
+    });
+  }
+
+  say(text, color = GOLD, life = 1.55) {
+    this.toast = {
+      text,
+      color,
+      life,
+      max: life
+    };
+  }
+
+  burst(x, y, col, count = 30, energy = 1) {
+    if (this.opts.low) count = Math.ceil(count * .33);
+    for (let k = 0; k < count; k++) {
+      const a = Math.random() * TAU,
+        s = (85 + Math.random() * 410) * energy,
+        life = .32 + Math.random() * .68;
+      this.particles.push({
+        x,
+        y,
+        z: 0,
+        vx: cos(a) * s,
+        vy: sin(a) * s * .8,
+        vz: (k % 3 === 0 ? 1 : .35) * (50 + Math.random() * 300),
+        life,
+        age: 0,
+        size: Math.random() * 5 + 1,
+        angle: a,
+        spin: Math.random() * 17 - 8,
+        col: k % 4 === 1 ? '#fff6c7' : col,
+        type: k % 4
+      });
+    }
+    if (this.particles.length > 630) this.particles.splice(0, this.particles.length - 630);
+  }
+
+  zap(x1, y1, x2, y2, col = '#66edff') {
+    this.strikes.push({
+      x1,
+      y1,
+      x2,
+      y2,
+      col,
+      seed: Math.random() * 1e6,
+      age: 0
+    });
+    this.emit('hit', x2, y2, col, .41);
+    this.burst(x2, y2, col, 14, .85);
+  }
+
+  onEvent(type, data) {
+    const s = this.sound,
+      r = this.run;
+    switch (type) {
+      case 'spawn':
+        this.emit('portal', data.x, data.y + 22, data.color, .74);
+        break;
+      case 'boss':
+        this.announce = {
+          msg: data.name,
+          life: 2.3,
+          color: data.color
+        };
+        this.shake = 6;
+        this.burst(data.x, data.y, data.color, 45);
+        s.cue('boss');
+        break;
+      case 'smite':
+        this.zap(data.x, data.y, CX, CY, '#ff6842');
+        this.shake = 10;
+        this.hurt = .55;
+        this.emit('score', CX, CY - 80, RED, .9, {
+          num: '−2 HP'
+        });
+        this.say('Hit the guardian to interrupt its attack', RED, 1.4);
+        s.cue('hurt');
+        break;
+      case 'miss':
+        if (!this.announce && (!this.toast || this.toast.hint)) {
+          this.say(data ? 'Next letter  ' + data.word[r.input.length].toUpperCase() + '    ·    Space to switch' : 'Start with a word on screen', RED, 1.3);
+          this.toast.hint = true;
+        }
+        this.error = .22;
+        this.shake = Math.max(1.2, this.shake);
+        s.cue('miss');
+        break;
+      case 'key':
+        {
+          this.error = 0;
+          if (this.toast?.hint) this.toast = null;
+          if (data.target.x != null) this.face = data.target.x > CX;
+          const x = CX + (this.face ? 1 : -1) * 45;
+          this.burst(x, CY - 74, MINT, 3, .22);
+          s.cue('key', data.at);
+          break;
+        }
+      case 'cast':
+        {
+          this.power = 0;
+          this.casting = .42;
+          this.face = data.u.x > CX;
+          this.heroCol = MINT;
+          const x = CX + (this.face ? 1 : -1) * 71;
+          this.zap(x, CY - 57, data.u.x, data.u.y - 7);
+          this.emit('ring', CX, CY + 21, MINT, .52, {
+            radius: 153
+          });
+          this.shake = Math.max(this.shake, 3.4);
+          s.cue('cast');
+          break;
+        }
+      case 'bolt':
+        this.zap(data.a.x, data.a.y, data.b.x, data.b.y, data.color);
+        break;
+      case 'break':
+        this.burst(data.x, data.y, data.color, 19);
+        s.cue('break');
+        break;
+      case 'kill':
+        {
+          const {
+            u,
+            pts
+          } = data;
+          const big = u.guardian;
+          this.emit('echo', u.x, u.y, u.color, .33, {
+            sprite: u.sprite,
+            size: u.size
+          });
+          this.emit('score', u.x, u.y - 32, big ? GOLD : '#fff9df', .9, {
+            num: '+' + pts
+          });
+          this.burst(u.x, u.y, u.color, big ? 88 : 30, big ? 1.5 : 1);
+          if (big) {
+            this.emit('wave', u.x, u.y, GOLD, 1.1, {
+              radius: 680,
+              skill: 4
+            });
+            this.shake = 8;
+            s.cue('charged');
+            this.say(u.name + ' defeated', GOLD);
+          }
+          break;
+        }
+      case 'skill':
+        {
+          const col = FXCOLORS[data];
+          this.heroCol = col;
+          this.power = .68;
+          this.skillLight = .65;
+          this.flash = .32;
+          if (data === 4) {
+            for (let u of r.units) if (u.live) {
+              this.emit('pillar', u.x, u.y, col, .7);
+              this.emit('sigil', u.x, u.y + 26, col, .8, {
+                radius: 118
+              });
+            }
+          }
+          this.emit('wave', CX, CY, col, data === 4 ? 1.02 : .82, {
+            radius: data === 3 ? 175 : 930,
+            skill: data
+          });
+          this.emit('sigil', CX, CY + 20, col, 1.2, {
+            radius: 260
+          });
+          this.burst(CX, CY, col, 88, 1.45);
+          this.shake = data === 4 ? 11 : 5.8;
+          this.say(SKILLS[data].title, col, 1.16);
+          s.cue('skill', data);
+          if (data === 1) for (let u of r.units) this.burst(u.x, u.y, col, 13, .5);
+          break;
+        }
+      case 'blocked':
+        this.say(data.reason, SKILLS[data.i].color, 1.25);
+        s.cue('miss');
+        break;
+      case 'hurt':
+        this.shake = 10;
+        this.hurt = .50;
+        this.burst(CX, CY, RED, 34);
+        this.emit('score', CX, CY - 80, RED, .9, {
+          num: '−1 HP'
+        });
+        s.cue('hurt');
+        break;
+      case 'reflect':
+        this.burst(data.x, data.y, GOLD, 20);
+        this.emit('ring', CX, CY, GOLD, .45, {
+          radius: 173
+        });
+        s.cue('hover');
+        break;
+      case 'streak':
+        {
+          this.emit('streak', CX, CY - 116, GOLD, 1.25, {
+            num: data + ' PERFECT'
+          });
+          const recent = this.strikes[this.strikes.length - 1];
+          if (recent) {
+            const {
+              x2: x,
+              y2: y
+            } = recent;
+            this.zap(x - 35, -40, x, y, '#fff1a8');
+            this.emit('pillar', x, y, GOLD, .6);
+            this.emit('sigil', x, y + 24, GOLD, .7, {
+              radius: 157
+            });
+            this.burst(x, y, GOLD, 37, 1.25);
+          }
+          s.cue('heal');
+          break;
+        }
+      case 'heal':
+        this.healing = .95;
+        this.burst(CX, CY, '#71ffb2', 30, .5);
+        this.emit('score', CX, CY - 80, '#71ffb2', 1.1, {
+          num: '+1 HP'
+        });
+        s.cue('heal');
+        break;
+      case 'charged':
+        this.say('Ward & Nova ready', GOLD, 2.0);
+        s.cue('charged');
+        break;
+      case 'finish':
+        {
+          this.flash = .27;
+          this.heroCol = data === 'lost' ? RED : GOLD;
+          this.shake = 7;
+          this.burst(CX, CY, this.heroCol, 116, 1.8);
+          this.emit('wave', CX, CY, this.heroCol, 1.42, {
+            radius: 1160,
+            skill: 4
+          });
+          this.power = 1.45;
+          this.toast = null;
+          this.announce = null;
+          s.cue(data);
+          break;
+        }
+    }
+  }
+
+  updateFx(dt) {
+    this.clock += dt;
+    for (const k of ['casting', 'power', 'hurt', 'error', 'skillLight', 'flash', 'healing']) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ['toast', 'announce']) if (this[k] && (this[k].life -= dt) < 0) this[k] = null;
+    this.shake *= Math.exp(-dt * 9);
+    for (let f of this.effects) f.age += dt;
+    for (let f of this.strikes) f.age += dt;
+    for (let p of this.particles) {
+      p.age += dt;
+      p.angle += p.spin * dt;
+      p.vx *= Math.exp(-dt * 2.1);
+      p.vy *= Math.exp(-dt * 2.1);
+      p.vz -= dt * 670;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      if (p.z < 0 && p.vz < 0) {
+        p.z = 0;
+        p.vz *= -.33;
+        p.vx *= .84;
+        p.vy *= .84;
+      }
+    }
+    this.effects = this.effects.filter(f => f.age < f.life);
+    this.strikes = this.strikes.filter(f => f.age < .39);
+    this.particles = this.particles.filter(p => p.age < p.life);
+  }
+
+  bolts(f) {
+    const {
+        x1,
+        y1,
+        x2,
+        y2,
+        col,
+        seed,
+        age
+      } = f,
+      dx = x2 - x1,
+      dy = y2 - y1;
+    const d = Math.hypot(dx, dy) || 1,
+      n = Math.max(5, Math.floor(d / 14));
+    const random = rng(seed + Math.floor(age * 32)),
+      fade = (1 - age / .39) ** 1.35;
+    this.c.save();
+    this.c.globalCompositeOperation = 'lighter';
+    this.alpha(fade);
+    this.c.lineJoin = 'round';
+    for (let k = 0; k < (this.opts.low ? 1 : 3); k++) {
+      let pts = [x1, y1],
+        spread = 0;
+      for (let j = 1; j <= n; j++) {
+        const t = j / n;
+        spread = spread * .6 + (random() - .5) * (k ? 50 : 31);
+        const scale = spread * sin(t * PI);
+        const x = x1 + dx * t + dy / d * scale,
+          y = y1 + dy * t - dx / d * scale;
+        pts.push(x, y);
+        if (!k && random() < .22) {
+          let branch = [x, y];
+          const a = Math.atan2(dy, dx) + (random() < .5 ? -1 : 1) * .99;
+          for (let b = 1; b <= 4; b++) branch.push(x + cos(a) * b * 14 + random() * 16, y + sin(a) * b * 14 + random() * 16);
+          this.line(branch, col + 'cc', 1.45);
+        }
+      }
+      if (!k) {
+        this.line(pts, col + '25', 26);
+        this.line(pts, col + '68', 11);
+        this.line(pts, col, 5.3);
+        this.line(pts, WHITE, 2.4);
+      } else this.line(pts, col + 'b0', 1.45);
+    }
+    this.end();
+    this.glow(x2, y2, 111, col, fade);
+    this.glow(x1, y1, 80, col, fade);
+  }
+
+  seal(x, y, r, ratio, time, col, details = 1) {
+    this.group(x, y, 0, 1, ratio);
+    this.ring(0, 0, r, col, 1.5);
+    this.ring(0, 0, r * .94, col + 'aa', 1.2);
+    this.ring(0, 0, r * .71, col + 'aa', 1.5);
+    this.group(0, 0, time);
+    for (let j = 0; j < 8; j++) {
+      this.group(0, 0, j * PI / 4);
+      this.diamond(0, -r * .92, r * .045, r * .115, col, 1.4);
+      this.diamond(0, -r * .92, r * .017, r * .052, col);
+      this.oval(0, 0, r * 1.045, r * 1.045, col, 2, .10, .68);
+      this.line([0, -r * .84, r * .27, -r * .38, r * .59, -r * .59], col + '80', 1);
+      if (details) {
+        for (let m = 1; m < 8; m++) {
+          const t = m * PI / 32,
+            rad = m % 2 ? .975 : .94;
+          this.line([cos(t) * r * .998, sin(t) * r * .998, cos(t) * r * rad, sin(t) * r * rad], col, 1.4);
+        }
+      }
+      this.end();
+    }
+    this.end();
+    for (let i = 0; i < 3; i++) {
+      const a = i * TAU / 3 - time * 1.7;
+      this.oval(0, 0, .62 * r, .62 * r, col, 1.8, a, a + 1.5);
+      this.star(cos(a) * r * .62, sin(a) * r * .62, 6, col);
+    }
+    this.end();
+  }
+
+  drawEffects(floor) {
+    const c = this.c;
+    for (let f of this.effects) {
+      const {
+          x,
+          y,
+          col,
+          age,
+          life,
+          kind
+        } = f,
+        t = age / life,
+        fade = 1 - t;
+      if (floor !== ['portal', 'ring', 'sigil', 'wave'].includes(kind)) continue;
+      c.save();
+      if (kind === 'pillar') {
+        this.alpha(fade * fade * (this.opts.low ? .35 : 1));
+        const w = 12 + 40 * sin(t * PI);
+        const beam = this.linear(x - w, 0, x + w, 0, col + '00', col + '77', '#fffde7', col + '88', col + '00');
+        this.rect(x - w, -20, w * 2, y + 20, beam);
+        this.line([x, -20, x, y], IVORY, 3 * fade);
+        for (let j = 0; j < 14; j++) {
+          const a = j * 2.4 + age * 3,
+            h = y - (j * 37 + t * 432) % (y + 20);
+          this.star(x + cos(a) * (w + 9), h, 7 * fade, '#fffada', t);
+        }
+        this.glow(x, y, 160, col, .85, .28);
+      } else if (kind === 'hit') {
+        this.alpha(fade);
+        this.glow(x, y, 164 * ease(t * 3), col, .9);
+        this.glow(x, y, 166, col, 1, .11);
+        this.star(x, y, 88 * fade, WHITE, t * 1.1);
+        this.star(x, y, 65 * fade, WHITE, -t * 2.4, 1.6);
+        this.ring(x, y, 77 * ease(t), col, 4 * fade);
+      } else if (kind === 'portal' || kind === 'ring' || kind === 'sigil') {
+        this.alpha(fade);
+        const r = (f.radius || 75) * ease(t * 1.5);
+        this.glow(x, y, r * 1.6, col, .7, .55);
+        if (kind === 'ring') this.oval(x, y, r, r * .55, col, 3 * fade);else this.seal(x, y, r, .5, age * 2, col, 0);
+      } else if (kind === 'wave') {
+        const rr = f.radius * (1 - (1 - t) ** 2);
+        this.alpha(fade);
+        this.group(x, y, 0, 1, .64);
+        const g = c.createRadialGradient(0, 0, Math.max(.01, rr * .53), 0, 0, rr + .11);
+        g.addColorStop(0, col + '00');
+        g.addColorStop(.88, col + '32');
+        g.addColorStop(.97, col + 'aa');
+        g.addColorStop(1, col + '00');
+        this.oval(0, 0, rr, rr, g);
+        this.ring(0, 0, rr * .971, WHITE, 4 * fade);
+        for (let i = 0; i < 14; i++) {
+          let a = i * TAU / 14 + t * 1.6;
+          const r2 = rr * (.85 + .18 * sin(i * 17 + t));
+          this.oval(0, 0, r2, r2, col, 4 * fade, a, a + .45);
+          if (f.skill === 1) this.icon('frost', rr * cos(a), rr * sin(a), 45 * fade, WHITE);else if (f.skill === 4) this.star(rr * cos(a), rr * sin(a), 38 * fade, WHITE, a);else if (f.skill === 2) {
+            const path = [];
+            for (let j = 0; j <= 10; j++) {
+              const b = a + j * .052,
+                m = r2 * (1 - .13 * j / 10);
+              path.push(cos(b) * m, sin(b) * m);
+            }
+            for (let j = 9; j >= 0; j--) {
+              const b = a + j * .052,
+                m = r2 * (1 - .13 * j / 10) - 16 * sin(j * PI / 10);
+              path.push(cos(b) * m, sin(b) * m);
+            }
+            this.line(path, '#eaffefad', 0, true);
+          } else this.line([cos(a) * rr * .71, sin(a) * rr * .71, cos(a + .12) * rr, sin(a + .12) * rr], col, 3 * fade);
+        }
+        this.end();
+      } else if (kind === 'echo') {
+        this.alpha(fade * .52);
+        c.globalCompositeOperation = 'lighter';
+        this.sprite(f.sprite, x, y, f.size * (1 + t * .34));
+      } else if (kind === 'score' || kind === 'streak') {
+        this.alpha(clamp(fade * 2.4));
+        const yy = y - ease(t) * 57;
+        c.shadowColor = '#000919';
+        c.shadowBlur = 7;
+        this.text(f.num, x, yy, kind === 'score' ? 24 : 26, col, 'JostBold', 'center', 1);
+      }
+      this.end();
+    }
+    if (floor) return;
+    for (let f of this.strikes) this.bolts(f);
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    for (const p of this.particles) {
+      const x = p.x,
+        y = p.y - p.z,
+        k = 1 - p.age / p.life,
+        size = p.size * k;
+      c.globalAlpha = k;
+      if (p.type === 0) {
+        this.star(x, y, size * 2.5, p.col, p.angle);
+        this.glow(x, y, size * 6, p.col, .64);
+      } else if (p.type === 1) {
+        this.group(x, y, p.angle);
+        this.diamond(0, 0, size * .6, size * 1.65, p.col);
+        this.end();
+      } else this.line([x, y, x - p.vx * .047, y - (p.vy - p.vz) * .047], p.col, Math.max(.45, size * .7));
+    }
+    this.end();
+  }
+
+  ambient(t, level = -1) {
+    const title = level < 0;
+    const colors = title ? ['#ffcb75', '#ffce75', '#91feff'] : level === 0 ? ['#ffd887', '#59f8fc', '#96c6ff'] : level === 1 ? ['#ff7635', '#ffc36a', '#ef542f'] : ['#ffd371', '#d796ff', '#90acff'];
+    const count = this.opts.low ? 29 : title ? 142 : 88;
+    for (let i = 0; i < count; i++) {
+      let [x, y, k, phase] = this.dust[i];
+      const speed = (level === 1 ? 2 : 1) * (this.opts.low ? .2 : 1);
+      const xx = x + sin(t * .55 + phase) * 20,
+        yy = 940 - (y + t * speed * (7 + 25 * k)) % 990;
+      const intensity = .55 + .45 * sin(phase + t * (1 + 1.5 * k));
+      const a = intensity * (title ? xx < 680 ? .37 : .99 : .79);
+      if (a < .04) continue;
+      const col = colors[i % 3],
+        s = .42 + k * k * 2.5;
+      this.c.save();
+      this.alpha(a);
+      if (i % 4 === 0) this.star(xx, yy, s * 2.42, col, t * .23 + phase);else this.oval(xx, yy, s, s * (level === 1 ? 1.7 : 1), col);
+      if (s > 1.25) this.glow(xx, yy, s * 6, col, .7);
+      this.end();
+    }
+  }
+}

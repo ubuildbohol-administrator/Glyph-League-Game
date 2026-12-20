@@ -1,0 +1,119 @@
+import { Game } from './main.js';
+import { Lobby } from './lobby.js';
+async function assets() {
+  const urls = {
+    title: 'menu/title',
+    moon: 'arenas/moon',
+    ember: 'arenas/ember',
+    astral: 'arenas/astral',
+    cast: 'characters/cast',
+    poses: 'characters/poses'
+  };
+  const images = {};
+  const files = Object.entries(urls).map(async ([key, url]) => {
+    const image = new Image();
+    image.src = '/art/' + url + '.webp';
+    await image.decode();
+    images[key] = image;
+  });
+  await Promise.all([...files, ...['Jost', 'JostBold', 'Crown'].map(font => document.fonts.load('20px ' + font))]);
+  return images;
+}
+
+// Both the hosted page and the portable server use this lifecycle.
+export function mount() {
+  const canvas = document.getElementById('arena');
+  const root = document.getElementById('lobby'),
+    loader = document.getElementById('loading');
+  const controller = new AbortController();
+  const bind = (node, event, handler) => node.addEventListener(event, handler, {
+    signal: controller.signal
+  });
+  let game,
+    frame,
+    previous = 0;
+  assets().then(images => {
+    if (controller.signal.aborted) return;
+    game = new Game(canvas, images);
+    function resize() {
+      const rect = canvas.getBoundingClientRect();
+      const scale = Math.max(.5, Math.min(1.35, Math.max(rect.width / 1600, rect.height / 900) * window.devicePixelRatio));
+      const w = Math.round(1600 * scale),
+        h = Math.round(900 * scale);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      game.full = !!document.fullscreenElement;
+    }
+    const view = game.view = new Lobby(game, root, resize);
+    view.sync();
+    view.refresh().then(() => {
+      const params = new URLSearchParams(location.search);
+      if (params.get('profile') === '1' && game.screen === 'title') {
+        history.replaceState(null, '', location.pathname);
+        view.account(true);
+      } else if (/^[0-3]$/.test(params.get('board')) && game.screen === 'title') {
+        view.stage = Number(params.get('board'));
+        view.period = params.get('period') === 'all' ? 'all' : 'today';
+        view.board(true);
+      }
+    });
+    bind(window, 'resize', () => {
+      resize();
+      view.touchMenu();
+    });
+    bind(document, 'fullscreenchange', () => {
+      resize();
+      if (view.dialog.open && view.dialog.className === 'options') view.options();
+    });
+    bind(window, 'keydown', event => game.key(event));
+    bind(canvas, 'pointermove', event => game.move(event));
+    bind(canvas, 'pointerdown', event => {
+      event.preventDefault();
+      canvas.focus({
+        preventScroll: true
+      });
+      const action = game.move(event);
+      if (action) game.choose(action);else if (game.screen === 'intro' && !game.ranked) game.change('play');
+    });
+    bind(canvas, 'pointerleave', () => {
+      game.hover = '';
+      game.pointer.x = -1;
+    });
+    bind(window, 'blur', () => game.pause());
+    bind(document, 'visibilitychange', () => {
+      previous = 0;
+      if (document.hidden) {
+        game.pause();
+        game.sound.ac?.suspend().catch(() => {});
+      } else if (game.sound.ac) game.sound.wake();
+    });
+    function paint(time) {
+      if (!previous) previous = time;
+      // Keep the ranked clock aligned with real time during occasional slow
+      // frames. The server independently checks time at submission.
+      const dt = (time - previous) / 1000;
+      const cap = game.screen === 'play' || game.screen === 'intro' || game.screen === 'outro' ? 0 : view.dialog.open ? 1 / 15 : 1 / 40;
+      if (dt >= cap) {
+        game.update(Math.min(game.ranked ? 1 : .3, dt));
+        previous = time;
+        game.render();
+        if (!view.keys.hidden) view.touchPrompt();
+      }
+      frame = requestAnimationFrame(paint);
+    }
+    game.render();
+    loader.hidden = true;
+    frame = requestAnimationFrame(paint);
+  }).catch(error => {
+    console.error(error);
+    loader.textContent = 'Could not load the arena. Refresh to retry.';
+  });
+  return () => {
+    controller.abort();
+    if (frame) cancelAnimationFrame(frame);
+    game?.sound.ac?.close().catch(() => {});
+    root.replaceChildren();
+  };
+}
