@@ -193,8 +193,9 @@ export function drawDuel(g) {
   if (share > 0) g.box(bx, 88, bw * share, 16, g.linear(bx, 0, bx + bw * share, 0, '#2a9c8a', MINT), null, 8);
   if (share < 1) g.box(bx + bw * share, 88, bw * (1 - share), 16, g.linear(bx + bw * share, 0, bx + bw, 0, '#ff6a6a', '#a3233a'), null, 8);
   g.star(bx + bw * share, 96, 11, WHITE, g.time);
-  const left = Math.ceil(Math.max(0, 60 - g.run.elapsed));
-  g.text('0:' + String(left).padStart(2, '0'), 800, 62, 34, left <= 10 ? '#ffaea3' : IVORY, 'JostBold');
+  const clock = g.run.timer(),
+    left = clock.up ? Math.floor(clock.seconds) : Math.ceil(clock.seconds);
+  g.text(Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'), 800, 62, 34, !clock.up && left <= 10 ? '#ffaea3' : IVORY, 'JostBold');
   // Friend's panel.
   const py = FOE.y + FOE.h + 18;
   g.box(FOE.x, py, FOE.w, 330, '#071220ee', RED + 'aa', 10, 1.3);

@@ -290,7 +290,7 @@ export class Arena extends BattleFX {
       }
     }
     guardianAura(this, u, w);
-    if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear, clamp((u.fxFlash || 0) / .17));else drawMonster(this, u, 0, 0, w, { tilt, flash: clamp((u.fxFlash || 0) / .17) });
+    if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear, clamp((u.fxFlash || 0) / .17));else drawMonster(this, u, 0, 0, w, { tilt, flash: clamp((u.fxFlash || 0) / .17), bake: true });
     if (hurt) this.glow(0, w * .12, w * .5, '#ff1a2e', .1 + .12 * hurt * (.6 + .4 * sin(this.clock * 6)));
     if (u.fxFlash > 0) {
       this.glow(0, 0, w, WHITE, u.fxFlash * 2.4);
@@ -405,13 +405,15 @@ export class Arena extends BattleFX {
         const n = u.max;
         for (let i = 0; i < n; i++) this.diamond(11 * (i - (n - 1) / 2), -side * 23, 4.5, 4.5, i < u.hp ? color : '#424759');
       }
+      // The word in up to three cached runs: typed letters, the wrong letter, the rest.
       let tx = -len / 2;
-      for (let i = 0; i < u.word.length; i++) {
-        const ch = u.word[i],
-          tw = this.width(ch, size, 'JostBold');
-        if (i === k && focused) this.rect(tx, 15, tw, 2.4, color);
-        this.text(ch, tx, -1, size, i < k ? MINT : err && k === i ? RED : WHITE, 'JostBold', 'left');
-        tx += tw + 1.15;
+      const wrong = err && k < u.word.length ? 1 : 0;
+      for (const [part, tone] of [[u.word.slice(0, k), MINT], [u.word.slice(k, k + wrong), RED], [u.word.slice(k + wrong), WHITE]]) {
+        if (!part) continue;
+        // The caret sits under the next letter to type.
+        if (focused && tone !== MINT && tx === (k ? -len / 2 + this.width(u.word.slice(0, k), size, 'JostBold', 1.15) + 1.15 : -len / 2)) this.rect(tx, 15, this.width(part[0], size, 'JostBold'), 2.4, color);
+        this.text(part, tx, -1, size, tone, 'JostBold', 'left', 1.15);
+        tx += this.width(part, size, 'JostBold', 1.15) + 1.15;
       }
       this.end();
     }

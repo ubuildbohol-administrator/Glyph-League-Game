@@ -1,7 +1,8 @@
 // The demon colossus of every third stage, a real 3D mesh: horned, winged and burning from within.
 // It prowls the rim, telegraphs every attack with its whole body, staggers when dodged and shatters when felled.
 import { sin, clamp, TAU, PI } from '../../engine/math.js';
-import { lathe, tube, blade, join, curve, taper, rotX, rotY, rotZ, add, sub, mul, rgb, render, flame } from './mesh.js';
+import { lathe, tube, blade, join, curve, taper, rotX, rotY, rotZ, add, sub, mul, rgb, render, flame, skin } from './mesh.js';
+import { ATLAS } from '../paint.js';
 
 // Three original demons: the Cinder Tyrant look (III), the Void Archfiend (VI), the Blood Seraph (IX).
 const LOOKS = [
@@ -14,7 +15,16 @@ const NECK = [0, .12, .02],
   SHOULDER = [.33, .02, 0],
   WING = [.16, .08, -.12];
 const TOOTH = '#efe6d2';
-const cache = new Map();
+const cache = new Map(),
+  skins = new Map();
+
+// The rest pose the boss's portrait is projected onto; same part order as the pose below.
+function rest(M, kind) {
+  const head = q => add(mul(sub(q, NECK), 1.45), NECK),
+    arm = s => q => add([s * q[0], q[1], q[2]], [s * SHOULDER[0], SHOULDER[1], SHOULDER[2]]),
+    wing = s => q => add(rotY([s * q[0], q[1], q[2]], s * -.5), [s * WING[0], WING[1], WING[2]]);
+  return [[M.wing, wing(1)], [M.wing, wing(-1)], [M.crown, kind === 2 ? q => q : head], [M.body, q => q], [M.head, head], [M.jaw, head], [M.arm, arm(1)], [M.arm, arm(-1)]];
+}
 
 function build(kind, low) {
   const L = LOOKS[kind],
@@ -120,7 +130,11 @@ export function drawColossus(p, u, death = 0) {
     p.glow(ox, oy - w * .1, w * 1.05, '#05010c', .85, .1);
     p.glow(ox, oy - w * .15, w * .95, rage ? '#ff1a2e' : L.rim, .22 + .08 * sin(t * 2) + ch * .3, .2);
   }
-  const at = render(p, parts, { x: ox, y: oy, w, pitch: 0, F: 2.6, rim: rgb(rage ? '#ff3048' : L.rim).map(v => v * .5), hot: rgb(hot), glow: .12 + .88 * rage + ch * .35, flash: flash * .85, fog: -.02, shatter: death, core: [0, 0, 0] });
+  // The boss's 2D portrait is painted over the whole demon as its skin.
+  const art = p.images?.cast;
+  if (art && !skins.has(key)) skins.set(key, skin(art, ATLAS[7], rest(M, kind)));
+  const uv = art && skins.get(key);
+  const at = render(p, parts.map(([m, T], i) => [m, T, uv && uv[i]]), { skin: art, texel: 20, x: ox, y: oy, w, pitch: 0, F: 2.6, rim: rgb(rage ? '#ff3048' : L.rim).map(v => v * .5), hot: rgb(hot), glow: .12 + .88 * rage + ch * .35, flash: flash * .85, fog: -.02, shatter: death, core: [0, 0, 0] });
   const eyes = [-1, 1].map(s => at(headT([s * .052, .225, .135]))),
     mouth = at(jawT([0, .1, .11])),
     hands = [1, -1].map(s => at(armT(s)([.26, -.42, .3])));

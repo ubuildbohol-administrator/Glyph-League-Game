@@ -9,7 +9,7 @@ const INK = '#071220',
   DIM = '#b4c6d0',
   WHITE = '#fffdf4',
   RED = '#ff8f85';
-const ATLAS = [[18, 6, 421, 434], [494, 1, 333, 421], [884, 1, 443, 363], [1335, 0, 439, 426], [8, 448, 418, 435], [444, 441, 425, 436], [874, 440, 448, 444], [1327, 441, 447, 439], [69, 105, 498, 445], [622, 52, 619, 485], [51, 618, 538, 594], [717, 748, 467, 469]];
+export const ATLAS = [[18, 6, 421, 434], [494, 1, 333, 421], [884, 1, 443, 363], [1335, 0, 439, 426], [8, 448, 418, 435], [444, 441, 425, 436], [874, 440, 448, 444], [1327, 441, 447, 439], [69, 105, 498, 445], [622, 52, 619, 485], [51, 618, 538, 594], [717, 748, 467, 469]];
 const GLYPHS = {
   music: 'M-6 6V-8L8-11V3 M-6-4L8-7 M-6 6a4 3 0 1 1 -8 0a4 3 0 1 1 8 0M8 3a4 3 0 1 1 -8 0a4 3 0 1 1 8 0',
   sound: 'M-12-4H-7L-1-10V10L-7 4H-12Z M4-5Q9 0 4 5 M8-9Q16 0 8 9',
@@ -40,6 +40,18 @@ const GLYPHS = {
   tick: 'M-11 0L-3 8L12-9'
 };
 const ICONS = {};
+// Text is costly on a canvas: measuring and setting the font every frame. Widths are remembered, and spaced text
+// (labels, captions, enemy words) is drawn once into a small bitmap and reused while it stays the same.
+const WIDTHS = new Map(),
+  RUNS = new Map();
+const remember = (map, key, make, limit) => {
+  let v = map.get(key);
+  if (v === undefined) {
+    if (map.size > limit) map.clear();
+    map.set(key, v = make());
+  }
+  return v;
+};
 export class Painter {
   constructor(ctx, images, opts) {
     this.c = ctx;
@@ -172,9 +184,13 @@ export class Painter {
   }
 
   width(str, size, font = 'Jost', spacing = 0) {
-    const c = this.c;
-    c.font = size + 'px ' + font;
-    return spacing ? [...String(str)].reduce((n, a) => n + c.measureText(a).width + spacing, 0) - spacing : c.measureText(String(str)).width;
+    const c = this.c,
+      measure = () => {
+        c.font = size + 'px ' + font;
+        return spacing ? [...String(str)].reduce((n, a) => n + c.measureText(a).width + spacing, 0) - spacing : c.measureText(String(str)).width;
+      };
+    // Until the web font arrives, measure live so fallback widths are not remembered.
+    return document.fonts.check(size + 'px ' + font) ? remember(WIDTHS, size + font + spacing + '|' + str, measure, 3000) : measure();
   }
 
   text(str, x, y, size, col = WHITE, font = 'Jost', align = 'center', spacing = 0) {
@@ -188,11 +204,35 @@ export class Painter {
       c.fillText(str, x, y);
       return;
     }
-    if (align !== 'left') x -= this.width(str, size, font, spacing) * (align === 'right' ? 1 : .5);
-    for (const ch of str) {
-      c.fillText(ch, x, y);
-      x += c.measureText(ch).width + spacing;
+    const total = this.width(str, size, font, spacing);
+    if (align !== 'left') x -= total * (align === 'right' ? 1 : .5);
+    const m = c.getTransform(),
+      zoom = Math.max(.5, Math.round(Math.hypot(m.a, m.b) * 4) / 4);
+    if (!document.fonts.check(size + 'px ' + font)) {
+      for (const ch of str) {
+        c.fillText(ch, x, y);
+        x += c.measureText(ch).width + spacing;
+      }
+      return;
     }
+    // Drawn at the canvas's own scale (rounded) so the cached bitmap stays crisp.
+    const pad = size * .4,
+      run = remember(RUNS, [size, font, spacing, col, zoom, str].join('|'), () => {
+        const g = document.createElement('canvas').getContext('2d');
+        g.canvas.width = Math.ceil((total + pad * 2) * zoom);
+        g.canvas.height = Math.ceil(size * 1.8 * zoom);
+        g.scale(zoom, zoom);
+        g.font = size + 'px ' + font;
+        g.fillStyle = col;
+        g.textBaseline = 'middle';
+        let px = pad;
+        for (const ch of str) {
+          g.fillText(ch, px, size * .9);
+          px += g.measureText(ch).width + spacing;
+        }
+        return g.canvas;
+      }, 600);
+    c.drawImage(run, x - pad, y - size * .9, run.width / zoom, run.height / zoom);
   }
 
   caps(str, x, y, size = 16, col = GOLD, spacing = 3, align = 'center') {

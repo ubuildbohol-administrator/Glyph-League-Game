@@ -175,13 +175,13 @@ test('Invalid clocks, score-only posts, unknown keys and excess input are reject
     id,
     score: 999999
   }, start + 62000, 400);
-  for (const events of [[[0, '?']], [[3600, 'a']], [[4, 'a'], [1, 'b']], Array.from({
+  for (const events of [[[0, '?']], [[LIMIT, 'a']], [[4, 'a'], [1, 'b']], Array.from({
     length: 25
   }, (_, i) => [i, 'a'])]) {
     assert.throws(() => replay(challenge, events, 62000), /action time|control|speed limit/i);
   }
   const match = play(challenge);
-  assert.throws(() => replay(challenge, match.events, 110000), /expired/);
+  assert.throws(() => replay(challenge, match.events, match.duration + 19000), /expired/);
   const idle = play(challenge, 10000);
   await api('finish', one, {
     id,
@@ -313,4 +313,22 @@ test('Every third stage is a demon colossus whose telegraphed attacks are dodged
   assert.ok(boss.enraged && seen.includes('enrage'), 'it enrages at half health');
   while (boss.live) run.hit(boss);
   assert.equal(run.state, 'clear');
+});
+
+test('A normal stage sends monsters for 1:30, then lasts until the arena is empty; a colossus has no clock', () => {
+  const run = makeRun({ seed: 7, level: 0 });
+  run.hp = 1e9;
+  while (run.elapsed < 95 && run.state === 'active') run.update(1 / 60);
+  assert.equal(run.state, 'active');
+  assert.ok(run.units.length > 0);
+  assert.deepEqual(run.timer(), { up: false, seconds: 0 });
+  for (const u of run.units) u.live = false;
+  run.fallen = true;
+  run.update(1 / 60);
+  assert.equal(run.state, 'clear');
+  const boss = new Run(1, 3, () => {}, 2);
+  boss.hp = 1e9;
+  while (boss.elapsed < 130 && boss.state === 'active') boss.update(1 / 60);
+  assert.equal(boss.state, 'active');
+  assert.ok(boss.timer().up && boss.timer().seconds > 120);
 });

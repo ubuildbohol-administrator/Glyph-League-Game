@@ -1,7 +1,8 @@
 // Every walking and flying foe as a low-poly 3D model shaped after its 2D portrait: built once per type,
 // posed every frame, turned to face the mage, lit by the arena and casting a shadow on the floor.
 import { sin, cos, clamp, PI, TAU, CX, CY } from '../../engine/math.js';
-import { lathe, tube, blade, join, mesh, curve, taper, rotX, rotY, rotZ, about, add, rgb, render, flame } from './mesh.js';
+import { lathe, tube, blade, join, mesh, curve, taper, rotX, rotY, rotZ, about, add, rgb, render, flame, skin } from './mesh.js';
+import { ATLAS } from '../paint.js';
 import { GAIT, stride } from './impact.js';
 
 // A ball from the top down; sz flattens it front to back.
@@ -250,12 +251,78 @@ function skullPose(M, t) {
 
 // Fills the same space as each creature's old portrait.
 const SCALE = { fast: 1.05, splitter: 1.45, shard: 1.45, evolver: 1.25, basic: 1.35, boss: 1.05, miniboss: 1.1 };
-const cache = new Map();
+// Every creature wears its own portrait as a painted skin.
+const SKIN = { basic: 1, fast: 2, tank: 3, titan: 3, splitter: 4, shard: 4, evolver: 5, miniboss: 6, boss: 7 };
+const cache = new Map(),
+  skins = new Map();
 
 /* Draws u's model with its feet on the floor below (x, y), w pixels per unit.
-   o: tilt (lean in radians), roll (knocked-over corpses, about the feet), flash, char, alpha, shadow. */
+   o: tilt (lean in radians), roll (knocked-over corpses, about the feet), flash, char, alpha, shadow,
+   bake (a live walker: its model may be kept as a bitmap and reused for a frame or two at lower detail). */
 export function drawMonster(p, u, x, y, w, o = {}) {
-  const low = !!p.opts.low,
+  // Lower detail redraws the 3D pose every 2nd or 3rd frame; position still moves every frame.
+  const hold = o.bake && !p.opts.low ? [3, 2, 1][p.detail ?? 2] : 1,
+    b = u.baked;
+  // Counted in frames, so a slow device reuses just as often; a long gap (pause, tab switch) redraws.
+  if (hold > 1 && b && b.hold === hold && !o.flash && !b.flash && ++b.uses < hold && Math.abs(p.clock - b.clock) < .15 && Math.abs(b.w - w) < w * .02) {
+    p.c.drawImage(b.canvas, x - b.ox, y - b.oy, b.W, b.H);
+    glint(p, b.look, x - b.x, y - b.y);
+    return b.at;
+  }
+  if (hold > 1) return bake(p, u, x, y, w, o, hold);
+  return model(p, u, x, y, w, o);
+}
+
+// Draws the model into the unit's own small bitmap at the canvas's scale, then onto the arena.
+function bake(p, u, x, y, w, o, hold) {
+  const main = p.c,
+    m = main.getTransform(),
+    k = Math.hypot(m.a, m.b),
+    W = w * 3.2,
+    H = w * 3,
+    ox = W / 2,
+    oy = w * 2.2;
+  const b = u.baked ??= { canvas: document.createElement('canvas') };
+  const g = b.ctx ??= b.canvas.getContext('2d');
+  const pw = Math.ceil(W * k), ph = Math.ceil(H * k);
+  if (b.canvas.width < pw || b.canvas.height < ph) {
+    b.canvas.width = pw;
+    b.canvas.height = ph;
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, b.canvas.width, b.canvas.height);
+  g.setTransform(k, 0, 0, k, (ox - x) * k, (oy - y) * k);
+  p.c = g;
+  let look;
+  try {
+    look = model(p, u, x, y, w, o, true);
+  } finally {
+    p.c = main;
+  }
+  Object.assign(b, { uses: 0, hold, clock: p.clock, flash: o.flash || 0, w, x, y, ox, oy, W: b.canvas.width / k, H: b.canvas.height / k, at: look.at, look });
+  main.drawImage(b.canvas, x - ox, y - oy, b.W, b.H);
+  glint(p, look, 0, 0);
+  return look.at;
+}
+
+// Eyes and flames go straight onto the arena (they glow additively, and keep burning between redraws).
+function glint(p, look, dx, dy) {
+  const { eyes, size, eye, seen, fx, w } = look;
+  for (const [ex, ey] of eyes) {
+    p.glow(ex + dx, ey + dy, w * size, eye, .95 * seen);
+    p.glow(ex + dx, ey + dy, w * size * .35, '#ffffff', .8 * seen);
+  }
+  if (fx && seen > .3) {
+    p.c.save();
+    p.c.translate(dx, dy);
+    fx();
+    p.c.restore();
+  }
+}
+
+function model(p, u, x, y, w, o, quiet = false) {
+  // Fewer facets when the device is struggling.
+  const low = !!p.opts.low || p.detail === 0,
     type = BUILD[u.type] ? u.type : 'basic',
     key = type + low;
   if (!cache.has(key)) cache.set(key, BUILD[type](low ? 5 : 7));
@@ -269,7 +336,13 @@ export function drawMonster(p, u, x, y, w, o = {}) {
     return o.roll ? rotZ(r, -o.roll) : r;
   };
   w *= SCALE[type] || 1.2;
-  const at = render(p, pose.parts.map(([m, T]) => [m, q => G(T(q))]), {
+  const art = SKIN[type] != null && p.images?.cast;
+  if (art && !skins.has(key)) skins.set(key, skin(art, ATLAS[SKIN[type]], POSE[type](cache.get(key), 0, 0).parts));
+  const uv = art && skins.get(key);
+  const at = render(p, pose.parts.map(([m, T], i) => [m, q => G(T(q)), uv && uv[i]]), {
+    skin: art,
+    // Small walkers only get painted texels on their larger faces; guardians show more of their art.
+    texel: u.guardian ? 50 : 160,
     x,
     y: y + w * .36,
     w,
@@ -281,12 +354,8 @@ export function drawMonster(p, u, x, y, w, o = {}) {
     hot: rgb(pose.hot),
     glow: 1
   });
-  const seen = 1 - (o.char || 0);
-  for (const e of pose.eyes) {
-    const [ex, ey] = at(G(e));
-    p.glow(ex, ey, w * pose.eyeSize, pose.eye, .95 * seen);
-    p.glow(ex, ey, w * pose.eyeSize * .35, '#ffffff', .8 * seen);
-  }
-  if (pose.fx && seen > .3) pose.fx(p, q => at(G(q)), w);
+  const look = { at, w, eyes: pose.eyes.map(e => at(G(e))), size: pose.eyeSize, eye: pose.eye, seen: 1 - (o.char || 0), fx: pose.fx && (() => pose.fx(p, q => at(G(q)), w)) };
+  if (quiet) return look;
+  glint(p, look, 0, 0);
   return at;
 }

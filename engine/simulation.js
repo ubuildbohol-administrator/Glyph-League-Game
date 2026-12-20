@@ -3,6 +3,11 @@
 import { TAU, sin, cos, clamp, CX, CY, rng } from './math.js';
 import { WAVES, TYPES, SKILLS, MODES, ATTACKS, relicsFor } from './catalog.js';
 import { chooseWord } from './words.js';
+
+// A normal stage sends monsters for this long, then lasts until the arena is empty.
+export const STAGE = 90;
+// Safety cap on any stage (a colossus has no clock of its own); verification replays at most this long.
+export const CAP = 600;
 export class Run {
   constructor(mode = 1, seed = Date.now(), notify = () => {}, stage = 0, carry = null) {
     this.mode = mode;
@@ -47,6 +52,7 @@ export class Run {
     this.mistake = false;
     this.king = false;
     this.reason = '';
+    this.bossTime = 0;
     this.credited = 0;
     this.fallen = false;
     this.nextHeal = 10;
@@ -97,6 +103,12 @@ export class Run {
   }
   get multiplier() {
     return 1 + Math.min(4, Math.floor(this.streak / 5)) * .25;
+  }
+
+  // The stage clock: a countdown on normal stages, the time spent on the colossus once it appears.
+  timer() {
+    const wave = WAVES[this.level];
+    return wave.colossus ? { up: true, seconds: Math.max(0, this.elapsed - wave.intro) } : { up: false, seconds: Math.max(0, STAGE - this.elapsed) };
   }
 
   stats(stage = false) {
@@ -343,7 +355,8 @@ export class Run {
     if (u.guardian) this.fallen = true;
     // The colossus falls and the stage is won on the spot.
     if (u === this.boss) {
-      this.score += 1000 + Math.round(this.hp * 50) + Math.round(Math.max(0, 60 - this.elapsed) * 25);
+      this.bossTime = this.elapsed - WAVES[this.level].intro;
+      this.score += 1000 + Math.round(this.hp * 50) + Math.round(Math.max(0, 120 - this.bossTime) * 25);
       this.finish(this.level === WAVES.length - 1 ? 'won' : 'clear');
     }
     let pts = Math.round(u.value * this.diff.pts * this.multiplier);
@@ -404,7 +417,7 @@ export class Run {
     }
     // Fast typists should have a fresh word quickly after a clean sweep.
     if (!this.units.length) this.spawnAt = Math.min(this.spawnAt, this.elapsed + .52);
-    if (!wave.colossus && this.elapsed >= this.spawnAt && this.elapsed < 57.6) {
+    if (!wave.colossus && this.elapsed >= this.spawnAt && this.elapsed < STAGE - 2.4) {
       const pool = wave.types;
       let type = pool[this.poolIndex % pool.length];
       if (l === 0 && this.elapsed < 7) type = 'basic';
@@ -492,7 +505,12 @@ export class Run {
       }
     }
     this.units = this.units.filter(u => u.live);
-    if (this.elapsed + 1e-7 >= 60) {
+    if (this.elapsed >= CAP) {
+      this.reason = 'time';
+      this.finish('lost');
+      return;
+    }
+    if (!wave.colossus && this.elapsed + 1e-7 >= STAGE && !this.units.length) {
       if (!this.fallen) {
         this.reason = 'guardian';
         this.finish('lost');

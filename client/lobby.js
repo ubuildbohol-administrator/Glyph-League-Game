@@ -7,6 +7,7 @@ import { Duel } from './duel.js';
 const buttons = (key, text, style = 'link', symbol = '') => `<button type="button" class="${style}" data-action="${key}">${symbol ? icon(symbol) : ''}${text}</button>`;
 const control = (key, label, symbol) => `<button type="button" data-action="${key}" class="tool" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
 const encode = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", "&#39;");
+const GRAPHICS = [['Auto', 'Auto lowers detail the moment the game would stutter and raises it back when there is room.'], ['High', 'High paints every creature in full detail.'], ['Smooth', 'Smooth keeps the art colours but skips painted detail and soft shadows for the steadiest frame rate.']];
 const menuArt = i => `<span class="sprite s${i}" aria-hidden="true"></span>`;
 const format = n => n.toLocaleString('en-US');
 const note = 'Ranked games send in-game letters, spell actions and timing for score checks. Only your name and game statistics appear on the board.';
@@ -411,7 +412,7 @@ export class Lobby {
     this.frame('options', 'Settings', `<div class="switches">${fields.map(([id, label]) => {
       const value = id === 'fullscreen' ? !!document.fullscreenElement : id === 'mute' ? !this.game.opts.mute : this.game.opts[id];
       return `<button data-action="${id}" role="switch" aria-checked="${value}">${label}<span>${value ? 'On' : 'Off'}</span></button>`;
-    }).join('')}</div><p class="fine">Reduced motion steadies the camera and simplifies terrain effects.</p>`);
+    }).join('')}<button data-action="graphics" aria-label="Graphics: ${GRAPHICS[this.game.opts.graphics][0]}. Press to change.">Graphics<span>${GRAPHICS[this.game.opts.graphics][0]}</span></button></div><p class="fine">${GRAPHICS[this.game.opts.graphics][1]} Reduced motion steadies the camera and simplifies terrain effects.</p>`);
   }
 
   book(enemies = false) {
@@ -420,7 +421,7 @@ export class Lobby {
       ${enemies ? `<div class="bestiary">${Object.entries(TYPES).map(([key, u], i) => `<div>${key === 'burrower' ? '<canvas class="sprite worm" width="124" height="124" aria-hidden="true"></canvas>' : menuArt(u.sprite)}<span><strong>${u.name}</strong><small>${['A single word banishes it.', 'Fast flight, shorter word.', 'Two layers of armor.', 'Splits into two wisps.', 'Hunt it before it catches up.', 'Zigzags around your spells.', 'Tunnels unseen, then bursts up halfway in.', 'Guards stages I, IV, VII', 'Guards stages II, V, VIII', 'Demon of III, VI, IX: type its attack word to dodge. Guards X.'][i]}</small></span></div>`).join('')}</div>
       <p class="fine">Guardians grow tougher and charge faster on every stage. A full guardian ring costs two health. Strike the guardian to reset it.</p>` : `<p>Type an enemy’s word to attack. The first letter selects it. Space releases the target and Backspace removes a letter.</p>
       <div class="spell-list">${SKILLS.map((s, i) => `<div><kbd>${i + 1}</kbd><b style="color:${s.color}">${s.word}</b><span>${s.desc}</span><small>${s.charge ? '10 charge' : s.cd + ' sec'}</small></div>`).join('')}</div>
-      <p class="fine">Type a spell or press its number. Ten kills earn one Ward or Nova. Every fifth clean word raises your score multiplier. Defeat the guardian and survive 60 seconds to advance.</p>`}
+      <p class="fine">Type a spell or press its number. Ten kills earn one Ward or Nova. Every fifth clean word raises your score multiplier. Monsters come for 1:30, then defeat the guardian and clear every monster to advance. Boss arenas have no clock: your kill time is recorded.</p>`}
     `, 'Field guide');
     for (const canvas of this.dialog.querySelectorAll('canvas.worm')) portrait(canvas, Painter);
   }

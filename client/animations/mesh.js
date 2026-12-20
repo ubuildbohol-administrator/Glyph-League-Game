@@ -17,6 +17,88 @@ export const about = (q, pivot, fn) => add(fn(sub(q, pivot)), pivot);
 export const curve = (n, fn) => Array.from({ length: n + 1 }, (_, i) => fn(i / n));
 export const taper = (n, a, b) => curve(n, s => a + (b - a) * s);
 
+// The opaque bounds of a painting inside its atlas box, so the skin is not stretched over empty margins.
+const opaque = new Map();
+function bounds(img, box) {
+  const key = box.join();
+  if (!opaque.has(key)) {
+    const [a, b, w, h] = box,
+      g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    g.canvas.width = w;
+    g.canvas.height = h;
+    g.drawImage(img, a, b, w, h, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = 0, y1 = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 60) {
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    opaque.set(key, { rect: x1 > x0 ? [a + x0, b + y0, x1 - x0, y1 - y0] : box, d, box });
+  }
+  return opaque.get(key);
+}
+
+// Wraps a 2D portrait onto a model like a skin: projected from the front onto the parts in their rest pose,
+// so the paint stays stuck to each limb as it moves. parts: [[mesh, restT]]; returns atlas pixels per vertex.
+// Each face also takes its colour from the art under it, so even unpainted faces wear the portrait's colours.
+export function skin(img, box, parts) {
+  const { rect: [a, b, w, h], d, box: [bx, by, bw, bh] } = bounds(img, box),
+    pos = parts.map(([m, T]) => m.v.map(T)),
+    all = pos.flat(),
+    xs = all.map(q => q[0]),
+    ys = all.map(q => q[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const pixel = (u, v) => {
+    const x = clamp(Math.round(u - bx), 0, bw - 1), y = clamp(Math.round(v - by), 0, bh - 1), i = (y * bw + x) * 4;
+    return d.slice(i, i + 4);
+  };
+  return pos.map((v, n) => {
+    const uv = v.map(q => [a + (q[0] - x0) / (x1 - x0) * w, b + (y1 - q[1]) / (y1 - y0) * h]);
+    const tint = parts[n][0].f.map(f => {
+      // Average a few texels across the face; mostly transparent art keeps the model's own colour.
+      const c = [0, 0, 0], k = f.i.length;
+      let seen = 0,
+        dark = null;
+      for (const s of [...f.i.map(j => uv[j]), f.i.reduce((m, j) => [m[0] + uv[j][0] / k, m[1] + uv[j][1] / k], [0, 0])]) {
+        const [cx, cy] = f.i.reduce((m, j) => [m[0] + uv[j][0] / k, m[1] + uv[j][1] / k], [0, 0]),
+          px = pixel((s[0] + cx * 2) / 3, (s[1] + cy * 2) / 3);
+        if (px[3] > 110) {
+          seen++;
+          for (let i = 0; i < 3; i++) c[i] += px[i];
+          if (!dark || px[0] + px[1] + px[2] < dark[0] + dark[1] + dark[2]) dark = px;
+        }
+      }
+      // Averaging washes out the painting's ink and shadow, so lean toward its darkest texel.
+      return seen >= 2 ? c.map((x, i) => x / seen * .55 + dark[i] * .45) : null;
+    });
+    return { uv, tint };
+  });
+}
+
+// One painted triangle: the atlas mapped onto screen points P from atlas points U, clipped a hair wide to hide seams.
+function paint(c, img, P, U) {
+  const [[x0, y0], [x1, y1], [x2, y2]] = P,
+    [[u0, v0], [u1, v1], [u2, v2]] = U;
+  const du1 = u1 - u0, dv1 = v1 - v0, du2 = u2 - u0, dv2 = v2 - v0, det = du1 * dv2 - du2 * dv1;
+  // Faces seen edge-on from the front have no painting of their own; they keep the flat colour.
+  if (Math.abs(det) < 3) return;
+  const dx1 = x1 - x0, dy1 = y1 - y0, dx2 = x2 - x0, dy2 = y2 - y0,
+    a = (dx1 * dv2 - dx2 * dv1) / det, b = (dy1 * dv2 - dy2 * dv1) / det,
+    k = (dx2 * du1 - dx1 * du2) / det, d = (dy2 * du1 - dy1 * du2) / det;
+  const mx = (x0 + x1 + x2) / 3, my = (y0 + y1 + y2) / 3;
+  c.save();
+  c.beginPath();
+  for (const [x, y] of P) {
+    const l = Math.hypot(x - mx, y - my) || 1;
+    c.lineTo(x + (x - mx) / l * .8, y + (y - my) / l * .8);
+  }
+  c.clip();
+  c.transform(a, b, k, d, x0 - a * u0 - k * v0, y0 - b * u0 - d * v0);
+  const sx = Math.max(0, Math.floor(Math.min(u0, u1, u2)) - 1), sy = Math.max(0, Math.floor(Math.min(v0, v1, v2)) - 1),
+    ex = Math.min(img.width, Math.ceil(Math.max(u0, u1, u2)) + 1), ey = Math.min(img.height, Math.ceil(Math.max(v0, v1, v2)) + 1);
+  if (ex > sx && ey > sy) c.drawImage(img, sx, sy, ex - sx, ey - sy, sx, sy, ex - sx, ey - sy);
+  c.restore();
+}
+
 // Appends mesh n to m. A face's e: 'hot' always glows, 'crack' glows by the render's glow amount.
 export function join(m, n, shift = [0, 0, 0]) {
   const o = m.v.length;
@@ -85,22 +167,33 @@ export function render(p, parts, o) {
     return [o.x + v[0] * w * k, o.y - v[1] * w * k];
   };
   const faces = [];
-  for (const [m, T] of parts) {
+  for (const [m, T, sk] of parts) {
     const v = m.v.map(T);
-    for (const f of m.f) {
+    for (const [fi, f] of m.f.entries()) {
       let pts = f.i.map(k => v[k]);
       if (o.shatter) {
         const mid = mul(pts.reduce(add), 1 / pts.length),
           d = o.shatter * (1.1 + .5 * sin(f.i[0] * 7.1));
         pts = pts.map(q => add(q, add(mul(unit(sub(mid, o.core || [0, .5, 0])), d * .7), [0, -d * d * .9, 0])));
       }
-      faces.push({ world: pts, c: f.c, e: f.e });
+      const tint = sk?.tint[fi];
+      faces.push({ world: pts, c: tint || f.c, art: !!tint, e: f.e, uv: o.skin && sk && f.i.map(k => sk.uv[k]) });
     }
   }
   c.save();
   if (o.alpha != null) c.globalAlpha *= o.alpha;
   // Cast shadow: every face flattened onto the floor and pushed away from the key light.
-  if (o.shadow && !p.opts.low) {
+  const detail = p.detail ?? 2;
+  if (o.shadow && !p.opts.low && !detail) {
+    // Fast mode: one soft oval under the feet instead of every face projected onto the floor.
+    c.save();
+    c.globalAlpha *= .3;
+    c.fillStyle = '#04020a';
+    c.beginPath();
+    c.ellipse(o.x, o.y, w * .32, w * .09, 0, 0, TAU);
+    c.fill();
+    c.restore();
+  } else if (o.shadow && !p.opts.low) {
     c.save();
     c.globalAlpha *= .32;
     c.fillStyle = '#04020a';
@@ -134,7 +227,9 @@ export function render(p, parts, o) {
       back = Math.max(0, n[0] * UNDER[0] + n[1] * UNDER[1] + n[2] * UNDER[2]) ** 2 * .8,
       spec = Math.max(0, n[0] * HALF[0] + n[1] * HALF[1] + n[2] * HALF[2]) ** 24 * .6,
       fog = o.fog == null ? 1 : 1 - .85 * clamp((o.fog - f.y) / .38);
-    let col = f.c.map((v, i) => (v * lit + rim[i] * back + 255 * spec) * fog);
+    // Art colours already carry the painter's shading, so they take the light more gently.
+    const soft = f.art ? .3 : 1;
+    let col = f.c.map((v, i) => (v * (f.art ? .34 + .7 * lit : lit) + (rim[i] * back + 255 * spec) * soft) * fog);
     const g = f.e === 'hot' ? .65 + .3 * pulse : f.e ? (o.glow || 0) * pulse : 0;
     if (g) col = col.map((v, i) => v + (hot[i] - v) * g);
     if (o.char) col = col.map((v, i) => v + (CHAR[i] - v) * o.char);
@@ -146,7 +241,22 @@ export function render(p, parts, o) {
     for (let k = 1; k < s.length; k++) c.lineTo(s[k][0], s[k][1]);
     c.closePath();
     c.fill();
-    c.stroke();
+    // The outline hides hairline seams between faces; at lower detail it is the first thing to go.
+    if (detail > 1) c.stroke();
+    // The painted texture only where a face is big enough on screen to show it; the art colour covers the rest.
+    if (f.uv && Math.abs(s.reduce((A, q, k) => A + q[0] * s[(k + 1) % s.length][1] - s[(k + 1) % s.length][0] * q[1], 0)) / 2 > (o.texel ?? 40) * (detail > 1 ? 1 : detail ? 5 : 1e9)) {
+      // A skinned face: the painting over the flat colour, then the same light, glow and flashes laid on top.
+      for (let k = 1; k < s.length - 1; k++) paint(c, o.skin, [s[0], s[k], s[k + 1]], [f.uv[0], f.uv[k], f.uv[k + 1]]);
+      const veil = [['4,2,10', clamp(.6 * (1 - lit) + (1 - fog) * .7 - spec, 0, .85)], [hot.join(), g * .8], [CHAR.join(), o.char || 0], ['255,255,255', o.flash || 0]];
+      // The clip paths replaced the face's path, so trace it again.
+      c.beginPath();
+      for (const [x, y] of s) c.lineTo(x, y);
+      c.closePath();
+      for (const [rgbs, a] of veil) if (a > .01) {
+        c.fillStyle = 'rgba(' + rgbs + ',' + a + ')';
+        c.fill();
+      }
+    }
   }
   c.restore();
   return at;

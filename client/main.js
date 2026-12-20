@@ -13,13 +13,16 @@ function preferences() {
     music: true,
     sfx: true,
     low: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-    mode: 1
+    mode: 1,
+    // 0 Auto (adapts to the device), 1 High detail, 2 Smooth (fastest).
+    graphics: 0
   };
   try {
     const saved = JSON.parse(localStorage.getItem(saveKey));
     if (saved) {
       for (const name of ['mute', 'music', 'sfx', 'low']) if (typeof saved[name] === 'boolean') settings[name] = saved[name];
       if ([0, 1, 2].includes(saved.mode)) settings.mode = saved.mode;
+      if ([0, 1, 2].includes(saved.graphics)) settings.graphics = saved.graphics;
     }
   } catch {}
   return settings;
@@ -280,6 +283,14 @@ export class Game extends Screens {
         this.opts[id] = !this.opts[id];
         this.save();
         this.view.sync();
+        break;
+      case 'graphics':
+        this.opts.graphics = (this.opts.graphics + 1) % 3;
+        this.detail = [this.detail, 2, 0][this.opts.graphics];
+        this.save();
+        this.view.options();
+        // The dialog was redrawn; keep keyboard focus on the setting just changed.
+        this.view.dialog.querySelector('[data-action=graphics]')?.focus();
         break;
       default:
         if (id.startsWith('skill')) this.act(String(1 + Number(id.slice(-1))));

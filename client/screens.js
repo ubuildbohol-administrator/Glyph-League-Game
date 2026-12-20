@@ -104,7 +104,7 @@ export class Screens extends Interface {
       this.rule(800, 254, 629);
       this.link('board', 'Leaderboard', 1199, 113, 'trophy', 19);
       this.link('home', 'Home', 338, 113, 'left', 19);
-      const lines = [['Score', numeral(stats.score)], ['Defeated', stats.kills], ['Words', stats.words], ['WPM', scoreLine(r, clear).wpm], ['Accuracy', stats.accuracy == null ? '—' : stats.accuracy + '%']];
+      const lines = [['Score', numeral(stats.score)], ['Defeated', stats.kills], r.bossTime && !lost ? ['Boss time', Math.floor(r.bossTime / 60) + ':' + String(Math.floor(r.bossTime % 60)).padStart(2, '0')] : ['Words', stats.words], ['WPM', scoreLine(r, clear).wpm], ['Accuracy', stats.accuracy == null ? '—' : stats.accuracy + '%']];
       for (let i = 0; i < lines.length; i++) {
         const x = 800 + (i - 2) * 195;
         this.text(lines[i][1], x, 318, 37, WHITE, 'JostBold');

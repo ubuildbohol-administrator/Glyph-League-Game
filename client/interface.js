@@ -126,8 +126,11 @@ export class Interface extends Arena {
       this.icon(artifact.icon, 390 + j * 38, 89, 22, artifact.color);
     }
     this.caps('Level ' + stage.numeral + '   ·   ' + stage.name, CX, 31, 17, GOLD, 3);
-    let remaining = Math.ceil(Math.max(0, 60 - r.elapsed - 1e-7));
-    const tone = remaining <= 10 ? '#ffaea3' : IVORY;
+    const clock = r.timer(),
+      remaining = clock.up ? Math.floor(clock.seconds) : Math.ceil(clock.seconds - 1e-7);
+    const tone = !clock.up && remaining <= 10 ? '#ffaea3' : IVORY;
+    // Out of time on a normal stage: the stage goes on until every monster is down.
+    if (!clock.up && !remaining) this.caps('Clear the arena', CX, 112, 13, '#ffaea3', 2.4);
     this.text(pad(Math.floor(remaining / 60)) + ':' + pad(remaining % 60), CX, 77, 46, tone, 'JostBold', 'center', 2);
     for (let s of [-1, 1]) {
       this.diamond(CX + s * 100, 76, 5, 7, GOLD);

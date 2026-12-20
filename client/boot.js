@@ -31,13 +31,19 @@ export function mount() {
   });
   let game,
     frame,
-    previous = 0;
+    previous = 0,
+    cost = 0,
+    changed = 0,
+    cap = 2,
+    capUntil = 0;
   assets().then(images => {
     if (controller.signal.aborted) return;
     game = new Game(canvas, images);
+    game.detail = [2, 2, 0][game.opts.graphics];
     function resize() {
       const rect = canvas.getBoundingClientRect();
-      const scale = Math.max(.5, Math.min(1.35, Math.max(rect.width / 1600, rect.height / 900) * window.devicePixelRatio));
+      // At the lowest detail the canvas also stops rendering above its native 1600x900 to spare fill rate.
+      const scale = Math.max(.5, Math.min(game.detail === 0 ? 1 : 1.35, Math.max(rect.width / 1600, rect.height / 900) * window.devicePixelRatio));
       const w = Math.round(1600 * scale),
         h = Math.round(900 * scale);
       if (canvas.width !== w || canvas.height !== h) {
@@ -92,6 +98,28 @@ export function mount() {
         game.sound.ac?.suspend().catch(() => {});
       } else if (game.sound.ac) game.sound.wake();
     });
+    // Auto graphics: watch how long each frame takes to draw and step detail down before the game stutters,
+    // then back up once there has been room to spare for a while.
+    function govern(ms, now) {
+      const fixed = [null, 2, 0][game.opts.graphics];
+      if (fixed != null) return void (game.detail !== fixed && (game.detail = fixed, resize()));
+      cost = cost ? cost * .9 + ms * .1 : ms;
+      if (game.screen !== 'play') return;
+      if (now > capUntil) cap = 2;
+      let next = game.detail;
+      if (cost > 11 && now - changed > 1500 && next > 0) {
+        next--;
+        // Don't climb straight back to the level that just stuttered.
+        cap = next;
+        capUntil = now + 30000;
+      } else if (cost < 5 && now - changed > 6000 && next < cap) next++;
+      if (next !== game.detail) {
+        game.detail = next;
+        changed = now;
+        cost = 0;
+        resize();
+      }
+    }
     function paint(time) {
       if (!previous) previous = time;
       // Keep the ranked clock aligned with real time during occasional slow
@@ -101,7 +129,9 @@ export function mount() {
       if (dt >= cap) {
         game.update(Math.min(game.ranked || game.duel ? 1 : .3, dt));
         previous = time;
+        const begun = performance.now();
         game.render();
+        govern(performance.now() - begun, time);
         if (!view.keys.hidden) view.touchPrompt();
       }
       frame = requestAnimationFrame(paint);
