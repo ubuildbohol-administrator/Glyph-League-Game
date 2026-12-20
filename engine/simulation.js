@@ -182,7 +182,7 @@ export class Run {
   letter(ch) {
     if (this.state !== 'active' || !/^[a-z]$/.test(ch)) return;
     if (!this.lock) {
-      this.lock = this.units.find(u => u.live && u.word[0] === ch) || SKILLS.find(s => s.word[0] === ch) || null;
+      this.lock = this.units.find(u => u.live && !u.burrow && u.word[0] === ch) || SKILLS.find(s => s.word[0] === ch) || null;
     }
     this.keys++;
     if (!this.lock || this.lock.word[this.input.length] !== ch) {
@@ -239,7 +239,7 @@ export class Run {
   }
 
   nearest() {
-    return this.units.filter(u => u.live).sort((a, b) => (a.r - .125) * a.time - (b.r - .125) * b.time);
+    return this.units.filter(u => u.live && !u.burrow).sort((a, b) => (a.r - .125) * a.time - (b.r - .125) * b.time);
   }
 
   cast(i) {
@@ -385,9 +385,15 @@ export class Run {
         const isOracle = u.type === 'evolver';
         const wave = isOracle ? Math.floor(u.walk / 2) % 3 : 0;
         u.a += dt * (wave === 2 ? .56 : wave === 1 ? sin(u.walk * 4) * .83 : sin(u.walk * 1.45 + u.phase) * .055);
-        u.r -= dt * (wave === 2 ? .70 : 1) * (1 + .04 * l) / (u.time * this.diff.travel);
+        u.r -= dt * (wave === 2 ? .70 : 1) * (1 + .04 * l) / (u.time * (u.burrow ? .42 : 1) * this.diff.travel);
       }
       this.point(u);
+      // A burrower breaks the surface short of the mage; its word appears only now.
+      if (u.burrow && u.r <= .5) {
+        u.burrow = false;
+        u.age = 0;
+        this.notify('surface', u);
+      }
       if (u.r > (u.guardian ? .29 : .16)) continue;
       if (this.barrier > 0 || this.invuln > 0) {
         u.kick = .53;

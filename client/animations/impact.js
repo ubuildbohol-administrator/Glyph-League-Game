@@ -2,6 +2,7 @@
 // Drawing only: nothing here touches the seeded simulation, so ranked replays are unchanged.
 import { sin, cos, clamp, ease, PI, CX, CY } from '../../engine/math.js';
 import { WHITE, IVORY, MINT } from '../paint.js';
+import { furrow, wormCorpse } from './burrow.js';
 
 // What each creature is made of decides what flies out when it is hit.
 const MATTER = {
@@ -13,11 +14,17 @@ const MATTER = {
   evolver: { kind: 'blood', col: '#8e0f16' },
   titan: { kind: 'stone', col: '#7fd8e6', spark: '#d6fdff' },
   miniboss: { kind: 'metal', col: '#7d0c12', spark: '#ffb357' },
-  boss: { kind: 'blood', col: '#7a0a1f' }
+  boss: { kind: 'blood', col: '#7a0a1f' },
+  burrower: { kind: 'ichor', col: '#b5651d' }
 };
+// Footfalls per second for creatures that walk on legs; the rest hover, fly or slither.
+export const GAIT = { tank: 1.25, titan: .95, miniboss: 1.1 };
+export const stride = u => u.walk * GAIT[u.type] * PI + u.phase;
 const GRAVITY = 1500;
 const rand = (a, b) => a + Math.random() * (b - a);
-const matter = u => MATTER[u.type] || MATTER.basic;
+export const matter = u => MATTER[u.type] || MATTER.basic;
+// Sound family for a creature's body: 0 flesh, 1 stone, 2 armour.
+export const sounding = u => ({ stone: 1, metal: 2 })[matter(u).kind] || 0;
 const bleeds = m => m.kind !== 'stone';
 
 // Unit vector from the mage to the target: the direction everything is thrown.
@@ -60,7 +67,25 @@ export function stain(p, x, y, r, col, grow = 0) {
     age: 0,
     life: rand(4.5, 6)
   });
-  if (p.stains.length > 120) p.stains.shift();
+  if (p.stains.length > 220) p.stains.shift();
+}
+
+// A soft cloud of dust that drifts, swells and settles.
+export function puff(p, x, y, vx, vy, r, col) {
+  if (p.opts.low && Math.random() < .6) return;
+  p.puffs.push({ x, y, vx, vy, r, col, age: 0, life: rand(.6, 1.1) });
+  if (p.puffs.length > 160) p.puffs.shift();
+}
+
+// A heavy foot comes down: dust, a footprint and, for guardians, a jolt.
+function footfall(p, u, left) {
+  const w = u.size,
+    x = u.x + (left ? -1 : 1) * w * .15,
+    y = u.y + w * .38;
+  for (let i = 0; i < 4; i++) puff(p, x + rand(-8, 8), y, rand(-70, 70), rand(-18, 8), w * rand(.06, .1), u.guardian ? '#8a8090' : '#7d7a86');
+  stain(p, x, y + 2, w * .05, '#05070c');
+  if (u.guardian) p.shake = Math.max(p.shake, 2.6);
+  p.sound.cue('step', u.guardian ? 1 : 0);
 }
 
 // Droplets leave through the far side of the wound; hard bodies throw sparks and chips.
@@ -160,6 +185,7 @@ export function step(p, dt) {
 
   for (const g of p.gore) {
     g.age += dt;
+    if (g.age < 0) continue; // Debris waiting for a shockwave to reach it.
     g.vz -= GRAVITY * dt;
     g.x += g.vx * dt;
     g.y += g.vy * dt;
@@ -178,6 +204,14 @@ export function step(p, dt) {
     }
   }
   p.gore = p.gore.filter(g => g.age < g.life);
+  for (const d of p.puffs) {
+    d.age += dt;
+    d.x += d.vx * dt;
+    d.y += d.vy * dt;
+    d.vx *= Math.exp(-dt * 3.2);
+    d.vy *= Math.exp(-dt * 3.2);
+  }
+  p.puffs = p.puffs.filter(d => d.age < d.life);
   for (const s of p.stains) s.age += dt;
   p.stains = p.stains.filter(s => s.age < s.life);
 
@@ -213,12 +247,27 @@ export function step(p, dt) {
   const frozen = p.run?.ice > 0;
   const units = [...(p.run?.units || []), ...p.corpses.map(b => b.u)];
   for (const u of units) {
+    if (u.live && !frozen) {
+      if (u.burrow) furrow(p, u, dt);
+      else if (GAIT[u.type] && u.age > .32) {
+        const n = Math.floor(stride(u) / PI);
+        if (u.fxStep != null && n !== u.fxStep) footfall(p, u, n % 2);
+        u.fxStep = n;
+      }
+      // Skid marks and dust while a spell shoves the creature back.
+      if (u.kick > .04 && !u.burrow && (u.skid = (u.skid ?? 0) - dt) <= 0) {
+        u.skid = .05;
+        puff(p, u.x + rand(-.15, .15) * u.size, u.y + u.size * .38, rand(-40, 40), rand(-20, 20), u.size * .1, '#8b8793');
+        stain(p, u.x, u.y + u.size * .38, u.size * .06, '#05070c');
+      }
+    }
     if (u.fxv || u.fxp) {
       u.fxv += (-260 * u.fxp - 22 * u.fxv) * dt;
       u.fxp += u.fxv * dt;
       if (Math.abs(u.fxp) < .05 && Math.abs(u.fxv) < 1) u.fxp = u.fxv = 0;
     }
     if (u.fxFlash) u.fxFlash = Math.max(0, u.fxFlash - dt);
+    if (u.fxShock) u.fxShock = Math.max(0, u.fxShock - dt);
     if (wound(u) < .5 || !u.live || frozen) continue;
     u.drip = (u.drip ?? rand(0, .3)) - dt;
     if (u.drip > 0) continue;
@@ -257,6 +306,7 @@ export function drawStains(p) {
 export function drawAirborne(p) {
   const c = p.c;
   for (const g of p.gore) {
+    if (g.age < 0) continue;
     const y = g.y - g.z,
       k = clamp((g.life - g.age) * 3);
     p.fade(k, () => {
@@ -268,9 +318,18 @@ export function drawAirborne(p) {
       }
     });
   }
+  for (const d of p.puffs) {
+    const t = d.age / d.life,
+      r = d.r * (1 + 1.6 * ease(t));
+    p.fade(.24 * (1 - t) ** 1.4, () => {
+      p.oval(d.x, d.y - r * .3, r, r * .62, d.col + '88');
+      p.oval(d.x, d.y - r * .35, r * .6, r * .4, d.col);
+    });
+  }
   c.save();
   c.globalCompositeOperation = 'lighter';
   for (const s of p.shots) {
+    if (s.hidden) continue;
     s.trail.forEach(([x, y], i) => {
       const k = 1 - i / s.trail.length;
       p.glow(x, y, 26 * k + 6, MINT, .55 * k);
@@ -286,6 +345,7 @@ export function drawCorpse(p, b) {
   const u = b.u,
     w = u.size * (1 + .061 * sin(u.a) * u.r);
   if (!b.falling) return p.enemy(u); // Still standing until the bolt lands.
+  if (u.type === 'burrower') return wormCorpse(p, b);
   const foot = w * .36,
     k = clamp((b.life - b.age) / (b.life * .4));
   p.c.save();

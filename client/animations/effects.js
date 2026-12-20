@@ -1,7 +1,9 @@
 import { sin, cos, clamp, ease, PI, TAU, CX, CY, rng } from '../../engine/math.js';
 import { SKILLS } from '../../engine/catalog.js';
 import { GOLD, MINT, IVORY, RED, WHITE, Painter } from '../paint.js';
-import { away, launch, spill, corpse, fall, step, drawStains, drawAirborne } from './impact.js';
+import { away, launch, spill, corpse, fall, step, drawStains, drawAirborne, stain, puff, sounding } from './impact.js';
+import { lightning, freeze, gale, nova, ripple, stepSpells, drawSpellsFloor, drawSpellsAir, groundDistance, NOVA_SPEED } from './spells.js';
+import { erupt } from './burrow.js';
 
 /* Combat events fan out into audio, transient lights and simulated debris.
    The visual random stream never changes future words or enemy spawns. */
@@ -25,6 +27,16 @@ export class BattleFX extends Painter {
     this.gore = [];
     this.stains = [];
     this.corpses = [];
+    this.puffs = [];
+    this.crystals = [];
+    this.gusts = [];
+    this.novas = [];
+    this.cracks = [];
+    this.ripples = [];
+    this.frostAge = 0;
+    this.wardAge = 0;
+    this.wasIce = false;
+    this.hop = 0;
     this.lastTarget = null;
     this.toast = null;
     this.shake = 0;
@@ -86,6 +98,19 @@ export class BattleFX extends Painter {
     if (this.particles.length > 630) this.particles.splice(0, this.particles.length - 630);
   }
 
+  stain(x, y, r, col, grow) {
+    stain(this, x, y, r, col, grow);
+  }
+
+  puff(x, y, vx, vy, r, col) {
+    puff(this, x, y, vx, vy, r, col);
+  }
+
+  // An invisible shot: the hit and kill effects for u play after delay seconds.
+  defer(u, delay, extra = {}) {
+    this.shots.push({ u, x0: u.x, y0: u.y, x: u.x, y: u.y, age: -delay, dur: .001, arc: 0, trail: [], events: [], hidden: true, ...extra });
+  }
+
   zap(x1, y1, x2, y2, col = '#66edff') {
     this.strikes.push({
       x1,
@@ -94,7 +119,8 @@ export class BattleFX extends Painter {
       y2,
       col,
       seed: Math.random() * 1e6,
-      age: 0
+      age: 0,
+      life: .45
     });
     this.emit('hit', x2, y2, col, .41);
     this.burst(x2, y2, col, 14, .85);
@@ -105,7 +131,11 @@ export class BattleFX extends Painter {
       r = this.run;
     switch (type) {
       case 'spawn':
-        this.emit('portal', data.x, data.y + 22, data.color, .74);
+        if (data.burrow) s.cue('dig');else this.emit('portal', data.x, data.y + 22, data.color, .74);
+        break;
+      case 'surface':
+        erupt(this, data);
+        s.cue('erupt');
         break;
       case 'boss':
         this.announce = {
@@ -125,6 +155,7 @@ export class BattleFX extends Painter {
           num: '−2 HP'
         });
         this.say('Hit the guardian to interrupt its attack', RED, 1.4);
+        s.cue('thunder');
         s.cue('hurt');
         break;
       case 'miss':
@@ -165,8 +196,25 @@ export class BattleFX extends Painter {
           break;
         }
       case 'bolt':
-        this.zap(data.a.x, data.a.y, data.b.x, data.b.y, data.color);
-        break;
+        {
+          // Chain hops strike one after another; a relic bolt waits for the wand shot to land.
+          const lead = this.shots.find(f => f.u === data.a && !f.hidden),
+            delay = lead ? lead.dur - lead.age : this.hop++ * .09;
+          this.strikes.push({
+            x1: data.a.x,
+            y1: data.a.y - (data.a.size ? 7 : 0),
+            x2: data.b.x,
+            y2: data.b.y - 7,
+            col: data.color,
+            seed: Math.random() * 1e6,
+            age: -delay,
+            life: .5
+          });
+          this.defer(data.b, delay + .02, {
+            shock: true
+          });
+          break;
+        }
       case 'break':
         {
           const shot = this.shots.find(f => f.u === data);
@@ -188,10 +236,11 @@ export class BattleFX extends Painter {
             pts
           } = data;
           const big = u.guardian;
-          this.emit('echo', u.x, u.y, u.color, .33, {
+          if (u.type !== 'burrower') this.emit('echo', u.x, u.y, u.color, .33, {
             sprite: u.sprite,
             size: u.size
           });
+          s.cue('kill', sounding(u) + (big ? 3 : 0));
           this.emit('score', u.x, u.y - 32, big ? GOLD : '#fff9df', .9, {
             num: '+' + pts
           });
@@ -213,27 +262,52 @@ export class BattleFX extends Painter {
           this.heroCol = col;
           this.power = .68;
           this.skillLight = .65;
-          this.flash = .32;
-          if (data === 4) {
-            for (let u of r.units) if (u.live) {
-              this.emit('pillar', u.x, u.y, col, .7);
-              this.emit('sigil', u.x, u.y + 26, col, .8, {
-                radius: 118
-              });
-            }
-          }
-          this.emit('wave', CX, CY, col, data === 4 ? 1.02 : .82, {
-            radius: data === 3 ? 175 : 930,
-            skill: data
-          });
           this.emit('sigil', CX, CY + 20, col, 1.2, {
             radius: 260
           });
-          this.burst(CX, CY, col, 88, 1.45);
-          this.shake = data === 4 ? 11 : 5.8;
           this.say(SKILLS[data].title, col, 1.16);
           s.cue('skill', data);
-          if (data === 1) for (let u of r.units) this.burst(u.x, u.y, col, 13, .5);
+          if (data === 0) {
+            this.hop = 0;
+            this.flash = .2;
+            this.shake = Math.max(this.shake, 4);
+            this.burst(CX, CY - 45, col, 46, 1.1);
+          } else if (data === 1) {
+            freeze(this);
+            this.flash = .26;
+            this.shake = Math.max(this.shake, 3);
+            this.emit('wave', CX, CY, col, .9, {
+              radius: 930,
+              skill: 1
+            });
+            this.burst(CX, CY, '#e6f8ff', 70, 1.3);
+          } else if (data === 2) {
+            gale(this);
+            this.shake = Math.max(this.shake, 6);
+            this.emit('wave', CX, CY, col, .82, {
+              radius: 930,
+              skill: 2
+            });
+          } else if (data === 3) {
+            this.wardAge = 0;
+            this.flash = .18;
+            this.shake = Math.max(this.shake, 2.5);
+            this.emit('ring', CX, CY + 21, col, .6, {
+              radius: 175
+            });
+            this.burst(CX, CY - 14, col, 54, .9);
+          } else {
+            nova(this);
+            this.flash = .42;
+            this.shake = 16;
+            this.burst(CX, CY - 20, col, 110, 1.9);
+            // Each foe takes the blast when the ring reaches it, not all at once.
+            for (const u of r.units) if (u.live && !u.burrow) {
+              const delay = groundDistance(u.x, u.y) / NOVA_SPEED;
+              this.defer(u, delay);
+              this.emit('pillar', u.x, u.y, col, .7 + delay);
+            }
+          }
           break;
         }
       case 'blocked':
@@ -254,7 +328,7 @@ export class BattleFX extends Painter {
         this.emit('ring', CX, CY, GOLD, .45, {
           radius: 173
         });
-        s.cue('hover');
+        if (r.barrier > 0) ripple(this, data);else s.cue('hover');
         break;
       case 'streak':
         {
@@ -310,6 +384,10 @@ export class BattleFX extends Painter {
 
   // A bolt reached its target: play the hit and kill effects the simulation already decided.
   land(shot) {
+    if (shot.shock) {
+      shot.u.fxShock = .6;
+      this.sound.cue('zap');
+    }
     if (!shot.events.length) return this.impact(shot.u);
     for (const [type, data, body] of shot.events) type === 'kill' ? this.impact(data.u, data, body) : this.impact(data);
   }
@@ -328,7 +406,7 @@ export class BattleFX extends Painter {
       u.fxv = (u.fxv || 0) + (big ? 260 : 560);
       u.fxdx = dir[0];
       u.fxdy = dir[1];
-      this.sound.cue('break');
+      this.sound.cue('break', sounding(u));
       return;
     }
     fall(body, dir);
@@ -338,6 +416,7 @@ export class BattleFX extends Painter {
   updateFx(dt) {
     this.clock += dt;
     step(this, dt);
+    stepSpells(this, dt);
     for (const k of ['casting', 'power', 'hurt', 'error', 'skillLight', 'flash', 'healing']) this[k] = Math.max(0, this[k] - dt);
     for (const k of ['toast', 'announce']) if (this[k] && (this[k].life -= dt) < 0) this[k] = null;
     this.shake *= Math.exp(-dt * 9);
@@ -360,57 +439,8 @@ export class BattleFX extends Painter {
       }
     }
     this.effects = this.effects.filter(f => f.age < f.life);
-    this.strikes = this.strikes.filter(f => f.age < .39);
+    this.strikes = this.strikes.filter(f => f.age < (f.life || .39));
     this.particles = this.particles.filter(p => p.age < p.life);
-  }
-
-  bolts(f) {
-    const {
-        x1,
-        y1,
-        x2,
-        y2,
-        col,
-        seed,
-        age
-      } = f,
-      dx = x2 - x1,
-      dy = y2 - y1;
-    const d = Math.hypot(dx, dy) || 1,
-      n = Math.max(5, Math.floor(d / 14));
-    const random = rng(seed + Math.floor(age * 32)),
-      fade = (1 - age / .39) ** 1.35;
-    this.c.save();
-    this.c.globalCompositeOperation = 'lighter';
-    this.alpha(fade);
-    this.c.lineJoin = 'round';
-    for (let k = 0; k < (this.opts.low ? 1 : 3); k++) {
-      let pts = [x1, y1],
-        spread = 0;
-      for (let j = 1; j <= n; j++) {
-        const t = j / n;
-        spread = spread * .6 + (random() - .5) * (k ? 50 : 31);
-        const scale = spread * sin(t * PI);
-        const x = x1 + dx * t + dy / d * scale,
-          y = y1 + dy * t - dx / d * scale;
-        pts.push(x, y);
-        if (!k && random() < .22) {
-          let branch = [x, y];
-          const a = Math.atan2(dy, dx) + (random() < .5 ? -1 : 1) * .99;
-          for (let b = 1; b <= 4; b++) branch.push(x + cos(a) * b * 14 + random() * 16, y + sin(a) * b * 14 + random() * 16);
-          this.line(branch, col + 'cc', 1.45);
-        }
-      }
-      if (!k) {
-        this.line(pts, col + '25', 26);
-        this.line(pts, col + '68', 11);
-        this.line(pts, col, 5.3);
-        this.line(pts, WHITE, 2.4);
-      } else this.line(pts, col + 'b0', 1.45);
-    }
-    this.end();
-    this.glow(x2, y2, 111, col, fade);
-    this.glow(x1, y1, 80, col, fade);
   }
 
   seal(x, y, r, ratio, time, col, details = 1) {
@@ -526,9 +556,12 @@ export class BattleFX extends Painter {
       }
       this.end();
     }
-    if (floor) return drawStains(this);
+    if (floor) {
+      drawStains(this);
+      return drawSpellsFloor(this);
+    }
     drawAirborne(this);
-    for (let f of this.strikes) this.bolts(f);
+    for (let f of this.strikes) lightning(this, f);
     c.save();
     c.globalCompositeOperation = 'lighter';
     for (const p of this.particles) {
@@ -547,6 +580,7 @@ export class BattleFX extends Painter {
       } else this.line([x, y, x - p.vx * .047, y - (p.vy - p.vz) * .047], p.col, Math.max(.45, size * .7));
     }
     this.end();
+    drawSpellsAir(this);
   }
 
   ambient(t, level = -1) {

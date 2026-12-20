@@ -1264,3 +1264,7 @@ tfoot {
     top: max(45px,min(15dvh,calc((64dvh - 56.25vw)/2)));
   }
 }
+
+.sprite.worm {
+  background: none;
+}

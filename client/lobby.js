@@ -1,6 +1,8 @@
 import { call } from './api.js';
 import { icon, crest } from './icons.js';
 import { MODES, STAGES, TYPES, WAVES, SKILLS, RELICS } from '../engine/catalog.js';
+import { Painter } from './paint.js';
+import { portrait } from './animations/burrow.js';
 const buttons = (key, text, style = 'link', symbol = '') => `<button type="button" class="${style}" data-action="${key}">${symbol ? icon(symbol) : ''}${text}</button>`;
 const control = (key, label, symbol) => `<button type="button" data-action="${key}" class="tool" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
 const encode = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", "&#39;");
@@ -325,11 +327,12 @@ export class Lobby {
   book(enemies = false) {
     this.frame('manual', enemies ? 'Bestiary' : 'Spellbook', `
       <div class="tabs">${buttons('book', 'Spells', enemies ? '' : 'active')}${buttons('enemies', 'Enemies', enemies ? 'active' : '')}</div>
-      ${enemies ? `<div class="bestiary">${Object.values(TYPES).map((u, i) => `<div>${menuArt(u.sprite)}<span><strong>${u.name}</strong><small>${['A single word banishes it.', 'Fast flight, shorter word.', 'Two layers of armor.', 'Splits into two wisps.', 'Hunt it before it catches up.', 'Zigzags around your spells.', 'Stage I · 4 hits', 'Stage II · 6 hits', 'Stage III · 9 hits'][i]}</small></span></div>`).join('')}</div>
+      ${enemies ? `<div class="bestiary">${Object.entries(TYPES).map(([key, u], i) => `<div>${key === 'burrower' ? '<canvas class="sprite worm" width="124" height="124" aria-hidden="true"></canvas>' : menuArt(u.sprite)}<span><strong>${u.name}</strong><small>${['A single word banishes it.', 'Fast flight, shorter word.', 'Two layers of armor.', 'Splits into two wisps.', 'Hunt it before it catches up.', 'Zigzags around your spells.', 'Tunnels unseen, then bursts up halfway in.', 'Stage I · 4 hits', 'Stage II · 6 hits', 'Stage III · 9 hits'][i]}</small></span></div>`).join('')}</div>
       <p class="fine">Hit counts are for ranked play. A full guardian ring costs two health. Strike the guardian to reset it.</p>` : `<p>Type an enemy’s word to attack. The first letter selects it. Space releases the target and Backspace removes a letter.</p>
       <div class="spell-list">${SKILLS.map((s, i) => `<div><kbd>${i + 1}</kbd><b style="color:${s.color}">${s.word}</b><span>${s.desc}</span><small>${s.charge ? '10 charge' : s.cd + ' sec'}</small></div>`).join('')}</div>
       <p class="fine">Type a spell or press its number. Ten kills earn one Ward or Nova. Every fifth clean word raises your score multiplier. Defeat the guardian and survive 60 seconds to advance.</p>`}
     `, 'Field guide');
+    for (const canvas of this.dialog.querySelectorAll('canvas.worm')) portrait(canvas, Painter);
   }
 
   async board(keep = false) {

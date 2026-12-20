@@ -3,7 +3,9 @@ import { sin, cos, clamp, ease, PI, TAU, CX, CY } from '../../engine/math.js';
 import { STAGES } from '../../engine/catalog.js';
 import { MINT, IVORY, RED, WHITE } from '../paint.js';
 import { BattleFX } from './effects.js';
-import { wound, drawCorpse } from './impact.js';
+import { wound, drawCorpse, GAIT, stride } from './impact.js';
+import { drawTunnel, drawWorm, heading } from './burrow.js';
+import { crackle, aegis } from './spells.js';
 import { terrain, telegraph } from './terrain.js';
 export class Arena extends BattleFX {
   drawStage(scale = 1) {
@@ -85,7 +87,7 @@ export class Arena extends BattleFX {
       g.addColorStop(1, 'rgba(255,21,50,' + clamp(k) + ')');
       this.rect(-10, -10, 1620, 920, g);
     }
-    if (this.screen === 'play' || this.screen === 'pause') this.labels(active);
+    if (this.screen === 'play' || this.screen === 'pause') this.labels(active.filter(u => !u.burrow));
     this.end();
   }
 
@@ -139,38 +141,32 @@ export class Arena extends BattleFX {
       let a = t * 2.24 + i * TAU / 5;
       this.star(sx + cos(a) * 21, sy + 9 * sin(a), i % 2 === 0 ? 3 : 2, WHITE, a);
     }
-    if (r.barrier > 0) {
-      this.fade(clamp(r.barrier * 2), () => {
-        const g = this.c.createRadialGradient(CX, CY - 14, 21, CX, CY - 14, 99);
-        g.addColorStop(0, '#ffda4d04');
-        g.addColorStop(.84, '#ffbf3523');
-        g.addColorStop(1, '#ffe693ba');
-        this.oval(CX, CY - 14, 99, 99, g);
-        this.ring(CX, CY - 14, 99, '#fff7be', 2);
-        this.oval(CX, CY - 14, 101, 46, '#ffe66b', 2, 0, TAU, -.32);
-        for (let i = 0; i < 4; i++) {
-          let a = t * 1.68 + i * PI * .5;
-          this.diamond(CX + 100 * cos(a), CY - 14 + 45 * sin(a) - 33 * cos(a), 5, 9, IVORY);
-        }
-      });
-    }
+    if (r.barrier > 0) aegis(this, t, r.barrier);
   }
 
   enemy(u) {
+    if (u.burrow) return drawTunnel(this, u, this.clock);
     const t = u.walk,
       freeze = this.run.ice > 0,
       focus = this.run.lock === u;
     const w = u.size * (1 + .061 * sin(u.a) * u.r);
     const wave = sin(t * (u.type === 'fast' ? 8 : 3.3) + u.phase);
+    // Legged foes walk: the body rises mid-stride, sways onto each foot and squashes as it lands.
+    const legs = GAIT[u.type],
+      s = legs ? stride(u) : 0,
+      land = legs ? (1 - Math.abs(sin(s))) ** 6 : 0,
+      pulse = u.type === 'evolver' ? sin(t * 5 + u.phase) * .05 : 0,
+      worm = u.type === 'burrower';
     // Badly hurt foes sink low and drag themselves forward with a limping lurch.
     const hurt = wound(u),
       crawl = hurt >= .5 ? hurt : hurt * .5,
       limp = Math.abs(sin(t * 1.7 + u.phase));
-    const y = u.y - 6 + (u.type === 'tank' ? Math.abs(wave) * 3 : wave * 5.2) * (1 - crawl * .7) + w * .08 * crawl - limp * 7 * crawl;
+    const y = u.y - 6 + (legs ? -Math.abs(sin(s)) * w * .04 : worm ? 0 : wave * 5.2) * (1 - crawl * .7) + w * .08 * crawl - limp * 7 * crawl;
     const c = this.c,
       col = freeze ? '#74e8ff' : u.color;
     const greater = u.guardian;
-    const appear = this.opts.low ? 1 : ease(u.age / (greater ? .67 : .32));
+    const appear = this.opts.low ? 1 : ease(u.age / (greater ? .67 : .32)),
+      grow = worm ? 1 : appear;
     // Recoil from the last hit, thrown away from the mage.
     c.save();
     c.translate((u.fxp || 0) * (u.fxdx || 0), (u.fxp || 0) * (u.fxdy || 0) * .6);
@@ -195,22 +191,23 @@ export class Arena extends BattleFX {
         this.star(u.x + cos(a) * w * .55, u.y + w * (.39 + .165 * sin(a)), 6, focus ? IVORY : RED);
       }
     }
-    this.group(u.x, y - (greater ? (1 - appear) * 90 : 0), 0, appear * (1 + .06 * crawl), appear * (1 - .2 * crawl));
-    this.alpha(appear);
+    this.group(u.x, y - (greater ? (1 - appear) * 90 : 0), 0, grow * (1 + .06 * crawl) * (1 + .035 * land + pulse), grow * (1 - .2 * crawl) * (1 - .05 * land - pulse));
+    this.alpha(grow);
     for (let i = 0; i < 6; i++) {
       const a = t * 2 + i * TAU / 6 + u.phase;
       const y0 = (t * .69 + i * .19) % 1;
       this.fade(sin(y0 * PI) * .8, () => this.star(cos(a) * w * .51, w * (.52 - y0), 2.9 + 1.4 * sin(a), col, a));
     }
     const lean = crawl * ((u.x > CX ? -.24 : .24) + .08 * sin(t * 1.7 + u.phase));
-    const tilt = (u.type === 'fast' ? -.16 * cos(u.a) + .071 * wave : .045 * wave) * (1 - crawl * .6) + lean;
+    const tilt = (u.type === 'fast' ? -.16 * cos(u.a) + .071 * wave : legs ? .06 * sin(s) : .045 * wave) * (1 - crawl * .6) + lean;
     guardianAura(this, u, w);
-    this.sprite(u.sprite, 0, 0, w, u.x > CX, tilt);
+    if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear);else this.sprite(u.sprite, 0, 0, w, u.x > CX, tilt);
     if (hurt) this.glow(0, w * .12, w * .5, '#ff1a2e', .1 + .12 * hurt * (.6 + .4 * sin(this.clock * 6)));
     if (u.fxFlash > 0) {
-      this.whiteSprite(u.sprite, 0, 0, w, u.x > CX, tilt, clamp(u.fxFlash / .17));
+      if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear, clamp(u.fxFlash / .17));else this.whiteSprite(u.sprite, 0, 0, w, u.x > CX, tilt, clamp(u.fxFlash / .17));
       this.glow(0, 0, w, WHITE, u.fxFlash * 2.4);
     }
+    if (u.fxShock > 0) crackle(this, w, clamp(u.fxShock / .3));
     if (u.guardian) {
       this.glow(0, -w * .20, w * .36, col, .64, .22);
       this.star(0, -w * .20, 9, IVORY, t * .62);

@@ -5,7 +5,7 @@ import { openDatabase } from '../server/sqlite.js';
 import { replay } from '../server/verify.js';
 import { PROTOCOL, LIMIT, input, makeRun, scoreLine } from '../engine/match.js';
 import { LEXICON } from '../engine/words.js';
-import { SKILLS } from '../engine/catalog.js';
+import { SKILLS, TYPES } from '../engine/catalog.js';
 import { Run } from '../engine/simulation.js';
 import { one, two, play, start } from './fixture.js';
 function setup(t) {
@@ -201,7 +201,7 @@ test('Superhuman sustained typing and instant reactions are rejected, ordinary p
   assert.throws(() => replay(challenge, steady, 62000), /speed limit/);
   // A bot that locks onto each new word one tick after it appears.
   let fresh = [];
-  const run = makeRun(challenge, (e, u) => (e === 'spawn' || e === 'break') && fresh.push(u));
+  const run = makeRun(challenge, (e, u) => (e === 'spawn' || e === 'break' || e === 'surface') && fresh.push(u));
   fresh = [];
   const events = [];
   for (let tick = 0; tick < LIMIT && run.state === 'active'; tick++) {
@@ -230,4 +230,22 @@ test('Sunbreaker kills Golems in one word and takes the Eclipse King from 9 word
   assert.deepEqual([words([], 'boss'), words(['Sunbreaker'], 'boss')], [9, 7]);
   assert.deepEqual([words([], 'tank'), words(['Sunbreaker'], 'tank')], [2, 1]);
   assert.equal(words(['Sunbreaker'], 'basic'), 1);
+});
+test('A Deepmaw cannot be targeted underground and surfaces halfway in with a fresh word clock', () => {
+  const seen = [];
+  const run = new Run(1, 11, (e, u) => e === 'surface' && seen.push(u));
+  run.spawnAt = Infinity;
+  const maw = run.spawn('burrower', 0, 1);
+  assert.equal(run.nearest().includes(maw), false);
+  run.letter(maw.word[0]);
+  assert.equal(run.lock, null);
+  let ticks = 0;
+  while (maw.burrow && ticks++ < 600) run.update(1 / 60);
+  assert.deepEqual(seen, [maw]);
+  assert.ok(maw.r <= .5 && maw.r > .45 && maw.age === 0, 'surfaces short of the mage');
+  // Tunnelling covers half the arena in well under the time a Shade needs.
+  assert.ok(ticks / 60 < TYPES.basic.time * .5 * .6);
+  run.clear();
+  run.letter(maw.word[0]);
+  assert.equal(run.lock, maw);
 });

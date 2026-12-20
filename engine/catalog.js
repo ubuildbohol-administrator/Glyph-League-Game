@@ -124,6 +124,17 @@ const TYPES = {
     color: '#ff7fdc',
     value: 205
   },
+  // Tunnels unseen at more than twice walking speed, then bursts up halfway in.
+  burrower: {
+    name: 'Deepmaw',
+    sprite: 3,
+    hp: 1,
+    size: 132,
+    time: 11,
+    color: '#e8a25c',
+    value: 180,
+    burrow: true
+  },
   titan: {
     name: 'Crystal Titan',
     sprite: 3,
@@ -197,20 +208,20 @@ const WAVES = [{
   delay: 2.52,
   length: 5,
   guardLength: 8,
-  types: ['basic', 'basic', 'fast', 'basic', 'tank', 'basic', 'fast', 'basic']
+  types: ['basic', 'basic', 'fast', 'basic', 'tank', 'burrower', 'fast', 'basic']
 }, {
   guardian: 'miniboss',
   intro: 14,
   delay: 2.29,
   length: 6,
   guardLength: 10,
-  types: ['basic', 'fast', 'basic', 'tank', 'basic', 'splitter', 'basic', 'fast', 'basic', 'tank']
+  types: ['basic', 'fast', 'basic', 'tank', 'burrower', 'splitter', 'basic', 'fast', 'basic', 'tank']
 }, {
   guardian: 'boss',
   intro: 12,
   delay: 2.07,
   length: 7,
   guardLength: 12,
-  types: ['basic', 'fast', 'evolver', 'basic', 'tank', 'basic', 'fast', 'splitter', 'evolver', 'basic', 'tank', 'fast']
+  types: ['basic', 'fast', 'evolver', 'burrower', 'tank', 'basic', 'fast', 'splitter', 'evolver', 'burrower', 'tank', 'fast']
 }];
 export { STAGES, WAVES, TYPES, SKILLS, RELICS, MODES };

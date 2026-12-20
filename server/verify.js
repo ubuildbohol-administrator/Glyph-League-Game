@@ -33,7 +33,7 @@ export function replay(challenge, events, elapsedMs) {
   let tick = 0;
   const shown = new Map();
   const run = makeRun(challenge, (event, unit) => {
-    if ((event === 'spawn' || event === 'break') && tick > 0) shown.set(unit, tick);
+    if ((event === 'spawn' || event === 'break' || event === 'surface') && tick > 0) shown.set(unit, tick);
   });
   let index = 0,
     instant = 0;
