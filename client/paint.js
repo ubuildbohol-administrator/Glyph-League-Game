@@ -216,6 +216,29 @@ export class Painter {
     this.end();
   }
 
+  // Pure white silhouette of a sprite, for hit flashes. Cached per sprite.
+  whiteSprite(index, x, y, width, flip = false, angle = 0, k = 1) {
+    if (k <= 0) return;
+    const [a, b, w, h] = ATLAS[index];
+    this.whites ??= {};
+    let s = this.whites[index];
+    if (!s) {
+      s = this.whites[index] = document.createElement('canvas');
+      s.width = w;
+      s.height = h;
+      const g = s.getContext('2d');
+      g.drawImage(index < 8 ? this.images.cast : this.images.poses, a, b, w, h, 0, 0, w, h);
+      g.globalCompositeOperation = 'source-in';
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, w, h);
+    }
+    const height = width * h / w;
+    this.group(x, y, angle, flip ? -1 : 1, 1);
+    this.alpha(k);
+    this.c.drawImage(s, -width / 2, -height / 2, width, height);
+    this.end();
+  }
+
   vignette(amt = .65) {
     const g = this.c.createRadialGradient(800, 430, 275, 800, 430, 927);
     g.addColorStop(0, '#02061400');

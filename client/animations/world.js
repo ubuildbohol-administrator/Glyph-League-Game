@@ -3,6 +3,7 @@ import { sin, cos, clamp, ease, PI, TAU, CX, CY } from '../../engine/math.js';
 import { STAGES } from '../../engine/catalog.js';
 import { MINT, IVORY, RED, WHITE } from '../paint.js';
 import { BattleFX } from './effects.js';
+import { wound, drawCorpse } from './impact.js';
 import { terrain, telegraph } from './terrain.js';
 export class Arena extends BattleFX {
   drawStage(scale = 1) {
@@ -68,9 +69,12 @@ export class Arena extends BattleFX {
         this.star(CX + dx * f, CY + dy * f, 7, IVORY);
       });
     }
-    for (let u of active) if (u.y < CY) this.enemy(u);
+    // Falling bodies sort with the living so depth stays correct.
+    const bodies = [...active, ...this.corpses].sort((a, b) => a.y - b.y),
+      draw = b => b.u ? drawCorpse(this, b) : this.enemy(b);
+    for (let b of bodies) if (b.y < CY) draw(b);
     this.hero();
-    for (let u of active) if (u.y >= CY) this.enemy(u);
+    for (let b of bodies) if (b.y >= CY) draw(b);
     this.drawEffects(false);
     if (this.skillLight) this.glow(CX, CY, 580, this.heroCol, this.skillLight * .93);
     if (this.flash && !this.opts.low) this.fade(this.flash * .48, () => this.rect(-20, -20, 1640, 940, this.heroCol));
@@ -158,11 +162,18 @@ export class Arena extends BattleFX {
       focus = this.run.lock === u;
     const w = u.size * (1 + .061 * sin(u.a) * u.r);
     const wave = sin(t * (u.type === 'fast' ? 8 : 3.3) + u.phase);
-    const y = u.y - 6 + (u.type === 'tank' ? Math.abs(wave) * 3 : wave * 5.2);
+    // Badly hurt foes sink low and drag themselves forward with a limping lurch.
+    const hurt = wound(u),
+      crawl = hurt >= .5 ? hurt : hurt * .5,
+      limp = Math.abs(sin(t * 1.7 + u.phase));
+    const y = u.y - 6 + (u.type === 'tank' ? Math.abs(wave) * 3 : wave * 5.2) * (1 - crawl * .7) + w * .08 * crawl - limp * 7 * crawl;
     const c = this.c,
       col = freeze ? '#74e8ff' : u.color;
     const greater = u.guardian;
     const appear = this.opts.low ? 1 : ease(u.age / (greater ? .67 : .32));
+    // Recoil from the last hit, thrown away from the mage.
+    c.save();
+    c.translate((u.fxp || 0) * (u.fxdx || 0), (u.fxp || 0) * (u.fxdy || 0) * .6);
     if (greater) {
       telegraph(this, u, this.clock);
       const a = this.clock * (u.type === 'boss' ? .51 : -.43);
@@ -184,22 +195,21 @@ export class Arena extends BattleFX {
         this.star(u.x + cos(a) * w * .55, u.y + w * (.39 + .165 * sin(a)), 6, focus ? IVORY : RED);
       }
     }
-    this.group(u.x, y - (greater ? (1 - appear) * 90 : 0), 0, appear);
+    this.group(u.x, y - (greater ? (1 - appear) * 90 : 0), 0, appear * (1 + .06 * crawl), appear * (1 - .2 * crawl));
     this.alpha(appear);
     for (let i = 0; i < 6; i++) {
       const a = t * 2 + i * TAU / 6 + u.phase;
       const y0 = (t * .69 + i * .19) % 1;
       this.fade(sin(y0 * PI) * .8, () => this.star(cos(a) * w * .51, w * (.52 - y0), 2.9 + 1.4 * sin(a), col, a));
     }
-    const tilt = u.type === 'fast' ? -.16 * cos(u.a) + .071 * wave : .045 * wave;
+    const lean = crawl * ((u.x > CX ? -.24 : .24) + .08 * sin(t * 1.7 + u.phase));
+    const tilt = (u.type === 'fast' ? -.16 * cos(u.a) + .071 * wave : .045 * wave) * (1 - crawl * .6) + lean;
     guardianAura(this, u, w);
     this.sprite(u.sprite, 0, 0, w, u.x > CX, tilt);
-    if (u.flash > 0) {
-      this.fade(u.flash * 2.5, () => {
-        c.globalCompositeOperation = 'lighter';
-        this.sprite(u.sprite, 0, 0, w, u.x > CX, tilt);
-      });
-      this.glow(0, 0, w, WHITE, u.flash * 2.1);
+    if (hurt) this.glow(0, w * .12, w * .5, '#ff1a2e', .1 + .12 * hurt * (.6 + .4 * sin(this.clock * 6)));
+    if (u.fxFlash > 0) {
+      this.whiteSprite(u.sprite, 0, 0, w, u.x > CX, tilt, clamp(u.fxFlash / .17));
+      this.glow(0, 0, w, WHITE, u.fxFlash * 2.4);
     }
     if (u.guardian) {
       this.glow(0, -w * .20, w * .36, col, .64, .22);
@@ -217,6 +227,7 @@ export class Arena extends BattleFX {
       });
     }
     this.end();
+    c.restore();
   }
   // Choose a free nameplate position. A locked enemy always gets first choice.
   labels(units) {
