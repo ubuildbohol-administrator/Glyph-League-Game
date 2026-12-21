@@ -83,15 +83,39 @@ const pose = (m = {}) => {
   root.rotation.set(m.rx || 0, root.rotation.y, m.rz || 0);
   root.scale.set(rest0 * (m.s || 1), rest0 * (m.s || 1) * (m.sy || 1), rest0 * (m.s || 1));
 };
+// Clips the game repeats (walk, idle, aim) must loop without a seam: the walk stays in place (the game moves the monster,
+// so travel baked into the hips would slide the body forward and snap it back), and the span ends where the pose
+// comes back to the start, not at an arbitrary cut.
+const LOOPS = ['walk', 'idle', 'aim'];
+function looped(source, from, to) {
+  const clip = source.clone();
+  for (const t of clip.tracks) if (t.name.endsWith('.position')) for (let i = 0; i < t.values.length; i += 3) { t.values[i] = t.values[0]; t.values[i + 2] = t.values[2]; }
+  const turns = clip.tracks.filter(t => t.name.endsWith('.quaternion')).map(t => t.createInterpolant());
+  const at = time => turns.map(q => [...q.evaluate(time)]), start = at(from);
+  const gap = time => at(time).reduce((d, q, i) => d + 1 - Math.abs(q[0] * start[i][0] + q[1] * start[i][1] + q[2] * start[i][2] + q[3] * start[i][3]), 0);
+  // The first time after .8 s the pose is back where it started (or failing that, the closest one).
+  let best = to, low = Infinity;
+  for (let time = from + Math.min(.8, (to - from) * .45); time <= to + 1e-6; time += 1 / 120) {
+    const d = gap(time);
+    if (d < low) { low = d; best = time; }
+    if (d < .01 && gap(time + 1 / 120) > d) break;
+  }
+  // No true repeat in the span (a slice of a longer idle): keep the whole span and let the game play it forward then back.
+  const pingpong = low > .01;
+  console.log(source.name, pingpong ? 'plays forward and back' : 'loops at ' + ((best - from) / (to - from)).toFixed(2) + ' of the span', 'gap', low.toFixed(4));
+  return { clip, span: pingpong ? to - from : best - from, pingpong };
+}
 // In preview every clip plays whole at 3 fps from the front; otherwise the spec's spans at full rate.
 const jobs = preview
   ? gltf.animations.map(clip => ({ id: clip.name, clip, from: 0, span: Math.min(clip.duration, 30), frames: Math.min(90, Math.max(1, Math.round(clip.duration * 3))), views: [0] }))
   : Object.entries(spec.clips).map(([id, [source, a, b, fps]]) => {
     if (source[0] === '@') return { id, motion: MOTION[source.slice(1)], clip: { name: source }, from: 0, span: b, frames: Math.round(b * fps), views: spec.views };
-    const clip = gltf.animations.find(c => c.name.includes(source));
+    let clip = gltf.animations.find(c => c.name.includes(source));
     if (!clip) throw new Error('No clip ' + source + ' in ' + gltf.animations.map(c => c.name));
-    const span = clip.duration * (b - a);
-    return { id, clip, from: clip.duration * a, span, frames: Math.max(1, Math.round(span * fps)), views: spec.views };
+    let from = clip.duration * a, span = clip.duration * (b - a);
+    let pingpong = false;
+    if (LOOPS.includes(id)) ({ clip, span, pingpong } = looped(clip, from, clip.duration * b));
+    return { id, clip, from, span, pingpong, frames: Math.max(1, Math.round(span * fps)), views: spec.views };
   });
 // Every frame of a job, posed in turn.
 const each = async (job, fn) => {
@@ -125,11 +149,12 @@ Object.assign(camera, { left: -half, right: half, top: mid + half, bottom: mid -
 const feet = (1 - new THREE.Vector3(0, 0, 0).project(camera).y) / 2, unit = (new THREE.Vector3(0, 1, 0).project(camera).y - new THREE.Vector3(0, 0, 0).project(camera).y) / 2;
 // A bigger frame gets more pixels, so the model keeps the sharpness spec.size gave the old .62 frame.
 const size = preview ? 160 : Math.ceil(spec.size * Math.min(1.4, half / .62) / 16) * 16, total = jobs.reduce((n, j) => n + j.frames * j.views.length, 0);
-// Preview keeps one row per clip to read; the game sheet packs frames 16 to a row so no space is wasted.
-const cols = preview ? Math.max(...jobs.map(j => j.frames)) : 16;
+// Preview keeps one row per clip to read; the game sheet packs as many frames to a row as fit in 4096 pixels, the largest
+// texture many laptop and phone GPUs hold. A bigger sheet can't live on the GPU: Chrome then skips it or draws it on the CPU.
+const cols = preview ? Math.max(...jobs.map(j => j.frames)) : Math.floor(4096 / size);
 const sheet = document.createElement('canvas');
 sheet.width = cols * size; sheet.height = (preview ? jobs.length : Math.ceil(total / cols)) * size;
-if (sheet.width > 16384 || sheet.height > 16384) throw new Error('Sheet too large: lower fps or shorten a span');
+if (sheet.width > (preview ? 16384 : 4096) || sheet.height > (preview ? 16384 : 4096)) throw new Error('Sheet over 4096 px: lower fps, size or a span');
 const g = sheet.getContext('2d');
 renderer.setSize(size, size, false);
 console.log('frame', half.toFixed(2), 'size', size);
@@ -146,7 +171,7 @@ for (const job of jobs) {
     if (preview) { g.fillStyle = '#fff'; g.font = '12px sans-serif'; g.fillText((f / job.frames).toFixed(2), f * size + 4, row * size + 14); if (!f) { g.fillStyle = '#ff0'; g.fillText(job.id, 4, row * size + 28); } }
   });
   row++;
-  rows.push({ clip: job.id, source: job.clip.name, start, frames: job.frames, duration: job.span });
+  rows.push({ clip: job.id, source: job.clip.name, start, frames: job.frames, duration: job.span, ...(job.pingpong && { pingpong: true }) });
 }
 window.baked = { data: sheet.toDataURL('image/webp', preview ? .8 : .9), layout: { size, cols, views: spec.views, feet, unit, clips: rows } };
 </script>`;

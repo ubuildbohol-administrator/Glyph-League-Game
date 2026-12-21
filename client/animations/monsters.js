@@ -285,17 +285,28 @@ function sheet(type, ctx) {
   }
   return s.ready ? s : null;
 }
+// Frame position in clip c at phase (0-1): [frame, next frame, blend]. Loops wrap the last frame into the first,
+// forward-and-back clips (idle slices with no true repeat) bounce at both ends, one-shots hold their last frame.
+function pick(c, phase, loop) {
+  const q = (phase % 1 + 1) % 1, last = c.frames - 1;
+  if (c.pingpong && loop) {
+    const f = (q < .5 ? q * 2 : 2 - q * 2) * last, f0 = Math.floor(f);
+    return [f0, Math.min(f0 + 1, last), f - f0];
+  }
+  const f = (loop ? q : Math.min(phase, .999)) * c.frames, f0 = Math.floor(f) % c.frames;
+  return [f0, loop ? (f0 + 1) % c.frames : Math.min(f0 + 1, last), f - Math.floor(f)];
+}
 /* The arena mage's baked 3D frame: clip at phase (0-1, wrapping when loop), feet at (x, feet), h pixels tall,
    facing right when flip. Returns false until the sheet has loaded, so the painted pose can stand in. */
 export function drawHero3d(p, clip, phase, loop, x, feet, h, flip) {
   const s = sheet('hero', p.c);
   if (!s) return false;
   const c = s.clips.find(k => k.clip === clip) || s.clips[0],
-    f = (loop ? (phase % 1 + 1) % 1 : Math.min(phase, .999)) * c.frames, f0 = Math.floor(f), D = h / s.unit, ctx = p.c;
+    [f0, f1, mix] = pick(c, phase, loop), D = h / s.unit, ctx = p.c;
   ctx.save();
   ctx.translate(x, feet);
   if (flip) ctx.scale(-1, 1);
-  for (const [i, a] of [[f0, 1], [loop ? (f0 + 1) % c.frames : Math.min(f0 + 1, c.frames - 1), f - f0]]) {
+  for (const [i, a] of [[f0, 1], [f1, mix]]) {
     if (a < .05) continue;
     ctx.globalAlpha *= a;
     const n = c.start + i;
@@ -308,8 +319,9 @@ export function drawHero3d(p, clip, phase, loop, x, feet, h, flip) {
 function drawBaked(p, s, u, x, y, w, o) {
   const clip = u.jump ? 'jump' : u.channel > 0 ? 'attack' : o.bake ? 'walk' : 'idle',
     row = Math.max(0, s.clips.findIndex(c => c.clip === clip)), c = s.clips[row],
-    phase = clip === 'jump' ? u.jump.progress : clip === 'attack' ? u.channel : clip === 'walk' ? stride(u) / TAU : ((u.fxFrozenAt ?? p.clock) + u.phase) / c.duration,
-    f = (phase % 1 + 1) % 1 * c.frames, f0 = Math.floor(f) % c.frames, mix = f - Math.floor(f),
+    // Legged foes step with their stride; floaters, fliers and the boss have no gait and loop on the clock.
+    phase = clip === 'jump' ? u.jump.progress : clip === 'attack' ? u.channel : clip === 'walk' && GAIT[u.type] ? stride(u) / TAU : ((u.fxFrozenAt ?? p.clock) + u.phase) / c.duration,
+    [f0, f1, mix] = pick(c, phase, clip === 'walk' || clip === 'idle'),
     // Same turn toward the mage as the meshes, snapped to the nearest baked view; right turns are mirrored left ones.
     yaw = (o.yaw || 0) + .8 * Math.atan2(CX - u.x, Math.abs(CY - u.y) / .45 + 300), turn = -Math.abs(yaw),
     view = s.views.reduce((best, v, i) => Math.abs(v - turn) < Math.abs(s.views[best] - turn) ? i : best, 0),
@@ -330,8 +342,7 @@ function drawBaked(p, s, u, x, y, w, o) {
     ctx.globalAlpha /= a;
   };
   frame(f0, 1);
-  // Walking loops; the strike and the leap hold their last frame instead of fading back to the first.
-  if (mix > .05) frame(clip === 'walk' || clip === 'idle' ? (f0 + 1) % c.frames : Math.min(f0 + 1, c.frames - 1), mix);
+  if (mix > .05) frame(f1, mix);
   ctx.restore();
   return q => [x + q[0] * W, feet - q[1] * W];
 }
