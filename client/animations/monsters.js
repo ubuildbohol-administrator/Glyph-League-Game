@@ -317,10 +317,13 @@ export function drawHero3d(p, clip, phase, loop, x, feet, h, flip) {
   return true;
 }
 function drawBaked(p, s, u, x, y, w, o) {
-  const clip = u.jump ? 'jump' : u.channel > 0 ? 'attack' : o.bake ? 'walk' : 'idle',
+  // A leap plays the jump; a charge or dash runs its walk cycle at the ground it covers; a glide, blink or sink holds idle.
+  const style = u.jump?.style, run = style === 'charge' || style === 'dash',
+    clip = u.jump ? (run ? 'walk' : style === 'leap' || !style ? 'jump' : 'idle') : u.channel > 0 ? 'attack' : o.bake ? 'walk' : 'idle',
     row = Math.max(0, s.clips.findIndex(c => c.clip === clip)), c = s.clips[row],
     // Legged foes step with their stride; floaters, fliers and the boss have no gait and loop on the clock.
-    phase = clip === 'jump' ? u.jump.progress : clip === 'attack' ? u.channel : clip === 'walk' && GAIT[u.type] ? stride(u) / TAU : ((u.fxFrozenAt ?? p.clock) + u.phase) / c.duration,
+    // The colossus plays its strike while its shots are cast (the first 40% of the wind-up), then holds it.
+    phase = clip === 'jump' ? u.jump.progress : run ? u.jump.travel / (u.size * 1.1) : clip === 'attack' ? (u.anchored ? Math.min(1, u.channel / .4) : u.channel) : clip === 'walk' && GAIT[u.type] ? stride(u) / TAU : ((u.fxFrozenAt ?? p.clock) + u.phase) / c.duration,
     [f0, f1, mix] = pick(c, phase, clip === 'walk' || clip === 'idle'),
     // Same turn toward the mage as the meshes, snapped to the nearest baked view; right turns are mirrored left ones.
     yaw = (o.yaw || 0) + .8 * Math.atan2(CX - u.x, Math.abs(CY - u.y) / .45 + 300), turn = -Math.abs(yaw),
@@ -345,6 +348,23 @@ function drawBaked(p, s, u, x, y, w, o) {
   if (mix > .05) frame(f1, mix);
   ctx.restore();
   return q => [x + q[0] * W, feet - q[1] * W];
+}
+
+/* The boss-fight colossus as its baked 3D model, feet where the mesh colossus stood. death (0-1) chars and fades it.
+   Returns where its eyes, mouth and claws are (projectile origins), or null until the sheet has loaded. */
+export function drawGiant(p, u, death = 0) {
+  const s = sheet(u.type, p.c);
+  if (!s) return null;
+  const t = u.fxFrozenAt ?? p.clock, rage = u.enraged ? 1 : 0, ch = death ? 0 : clamp(u.channel || 0),
+    stag = clamp(u.stagger || 0), w = u.size * .74, W = w * (SCALE[u.type] || 1.2), feet = u.y + 155,
+    // It trembles as a blow builds and shakes with fury once enraged; a dodge rocks it back.
+    quake = (Math.max(0, ch - .6) * 8 + rage * 1.5) * sin(t * 53), side = u.x < CX ? -1 : 1;
+  if (!death) {
+    p.glow(u.x, feet - W * .05, W * .7, rage ? '#ff1a2e' : u.signature.color, .3 + .1 * sin(t * 3) + ch * .3, .25);
+    p.oval(u.x, feet, W * .34, W * .08, '#0008198c');
+  }
+  const at = drawBaked(p, s, u, u.x + quake, feet - W * .36, w, { tilt: side * stag * .22, flash: clamp((u.fxFlash || 0) / .17), char: death, alpha: 1 - clamp((death - .5) / .5) });
+  return { eyes: [-1, 1].map(k => at([k * .035, .82])), mouth: at([0, .76]), hands: [1, -1].map(k => at([k * .3, .45])) };
 }
 
 /* Draws u's model with its feet on the floor below (x, y), w pixels per unit.

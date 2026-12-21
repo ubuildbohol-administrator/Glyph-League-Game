@@ -5,7 +5,7 @@ import { journal, record, shareText } from './records.js';
 // every foe part way between its last two steps (one step behind, never guessed ahead).
 const MOVING = ['x', 'y', 'r'], RISING = ['age', 'walk', 'channel'];
 function remember(run) {
-  for (const u of run.units) u.prev = [u.x, u.y, u.r, u.age, u.walk, u.channel];
+  for (const u of run.units) u.prev = [u.x, u.y, u.r, u.age, u.walk, u.channel, u.lift || 0, u.jump?.progress];
   run.prevElapsed = run.elapsed;
 }
 export function blend(run, k) {
@@ -13,7 +13,12 @@ export function blend(run, k) {
   for (const u of run.units) {
     const p = u.prev;
     if (!p) continue;
-    saved.push(u, u.x, u.y, u.r, u.age, u.walk, u.channel);
+    saved.push(u, u.x, u.y, u.r, u.age, u.walk, u.channel, u.lift, u.jump, u.jump?.progress);
+    // A guardian's move (its height and how far through it is) blends too, so it flies at any refresh rate.
+    if (u.jump && p[7] != null && u.jump.progress >= p[7]) {
+      u.lift = p[6] + ((u.lift || 0) - p[6]) * k;
+      u.jump.progress = p[7] + (u.jump.progress - p[7]) * k;
+    }
     // A jump of more than 90 px is a teleport (surfacing, a landing): show it at once.
     if ((u.x - p[0]) ** 2 + (u.y - p[1]) ** 2 < 8100) MOVING.forEach((f, i) => u[f] = p[i] + (u[f] - p[i]) * k);
     // Counters that reset (a charge that fired) must not sweep backwards.
@@ -22,7 +27,10 @@ export function blend(run, k) {
   const elapsed = run.elapsed;
   if (run.prevElapsed != null && elapsed >= run.prevElapsed) run.elapsed = run.prevElapsed + (elapsed - run.prevElapsed) * k;
   return () => {
-    for (let i = 0; i < saved.length; i += 7) Object.assign(saved[i], { x: saved[i + 1], y: saved[i + 2], r: saved[i + 3], age: saved[i + 4], walk: saved[i + 5], channel: saved[i + 6] });
+    for (let i = 0; i < saved.length; i += 10) {
+      Object.assign(saved[i], { x: saved[i + 1], y: saved[i + 2], r: saved[i + 3], age: saved[i + 4], walk: saved[i + 5], channel: saved[i + 6], lift: saved[i + 7] });
+      if (saved[i + 8]) saved[i + 8].progress = saved[i + 9];
+    }
     run.elapsed = elapsed;
   };
 }

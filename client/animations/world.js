@@ -13,6 +13,7 @@ import { drawTunnel, drawWorm, heading } from './burrow.js';
 import { crackle, aegis, windWake, shieldImpact } from './spells.js';
 import { drawMonster, drawHero3d } from './monsters.js';
 import { drawColossus } from './colossus.js';
+import { MOVES } from '../../engine/bosses.js';
 import { flame } from './mesh.js';
 import { godRays, bokeh, flare } from './lighting.js';
 import { terrain, telegraph } from './terrain.js';
@@ -535,17 +536,20 @@ export class Arena extends BattleFX {
       return;
     }
     if (!u.jump || this.opts.low || !u.live) return this.drawCreature(u);
-    const c = this.c, k = u.jump.progress;
+    const c = this.c, j = u.jump, k = j.progress, style = j.style || 'leap',
+      feet = u.y + (u.anchored ? 155 : u.size*.37);
+    if (style === 'blink' || style === 'sink') return this.vanish(u, j, k, style, feet);
+    if (style === 'charge' || style === 'dash') return this.rush(u, j, k, style, feet);
     c.save();
-    if(this.opts.cinematics!==false && k>0) {
-      const dx=u.jump.x-u.jump.fromX;
+    if(style === 'leap' && this.opts.cinematics!==false && k>0) {
+      const dx=j.x-j.fromX;
       this.fade(sin(PI*k),()=>{
         for(let i=-2;i<=2;i++) {
           const trail=[];
-          for(let j=0;j<=8;j++) {
-            const a=Math.max(0,k-j*.021), y=u.jump.fromY+a*(u.jump.y-u.jump.fromY);
+          for(let n=0;n<=8;n++) {
+            const a=Math.max(0,k-n*.021), y=j.fromY+a*(j.y-j.fromY);
             const h=flightHeight(u)*a*(1-a)/Math.max(.001,k*(1-k));
-            trail.push(u.jump.fromX+a*dx,y-h+i*21+sin(i+j*.53)*8);
+            trail.push(j.fromX+a*dx,y-h+i*21+sin(i+n*.53)*8);
           }
           this.line(trail,u.signature.color+'62',7);
           this.line(trail,IVORY,1.4);
@@ -553,12 +557,82 @@ export class Arena extends BattleFX {
       });
     }
     const h=flightHeight(u);
+    // A glider's shadow stays on the floor under it and shrinks as it rises.
+    if (style === 'glide') this.oval(u.x, feet, u.size*.4*(1-h/400), u.size*.09, '#0008198c');
     c.translate(u.x, u.y-h);
-    c.rotate(Math.sign(u.jump.x-u.jump.fromX)*.11*sin(k*PI));
-    const stretch = k > 0 ? sin(k*PI)*.085 : -.08;
-    const perspective=1-.28*sin(PI*k)*clamp((365-u.y+h)/110);
+    // A leap pitches with its arc; a glide banks into its speed and bobs on its wingbeats.
+    c.rotate(style === 'glide' ? clamp(j.vx/5200,-.22,.22) + .03*sin(this.clock*7) : Math.sign(j.x-j.fromX)*.11*sin(k*PI));
+    const stretch = style === 'glide' ? .03*sin(this.clock*7) : k > 0 ? sin(k*PI)*.085 : -.08;
+    const perspective=1-.28*sin(PI*k)*clamp((365-u.y+h)/110)*(style === 'glide' ? .4 : 1);
     c.scale((1-stretch)*perspective,(1+stretch)*perspective);
     c.translate(-u.x,-u.y);
+    this.drawCreature(u);
+    c.restore();
+  }
+
+  // A ground move: the body leans into the burst and back against the brake, dust kicks off its feet,
+  // a dash leaves afterimages, a heavy charge shakes the floor with each stride.
+  rush(u, j, k, style, feet) {
+    const c = this.c, speed = Math.hypot(j.vx, j.vy), dir = Math.sign(j.vx) || 1;
+    const lean = k > 0 ? clamp(j.ax/7000,-.3,.3) + dir*clamp(speed/9000,0,.14) : -dir*.06;
+    if (style === 'dash' && k > 0 && this.opts.cinematics !== false) {
+      const path = MOVES.dash.path;
+      for (const g of [3, 2, 1]) {
+        const s = path(clamp(k - g*.07)), b = 4*s*(1-s);
+        const gx = j.fromX + (j.x-j.fromX)*s + j.bx*b, gy = j.fromY + (j.y-j.fromY)*s + j.by*b;
+        this.fade(.32*(1-g/4)*sin(PI*k), () => {
+          c.translate(gx-u.x, gy-u.y);
+          this.drawCreature(u);
+        });
+      }
+    }
+    // Dust on a timer, so 240 Hz screens kick up no more than 60 Hz ones.
+    if (speed > 250 && !this.opts.subtle && !(u.dustAt > this.clock) && (u.dustAt = this.clock + (style === 'charge' ? .04 : .06)))
+      this.puff(u.x - dir*u.size*.2, feet, -j.vx*.18 + (Math.random()-.5)*60, -30 - Math.random()*50, style === 'charge' ? 22 : 14, '#968678');
+    if (style === 'charge' && speed > 300) this.shake = Math.max(this.shake, this.opts.subtle ? 1 : 2.5);
+    this.oval(u.x, feet, u.size*.42, u.size*.1, '#0008198c');
+    this.group(u.x, feet, lean);
+    c.translate(-u.x, -feet);
+    this.drawCreature(u);
+    this.end();
+  }
+
+  // A teleport: the guardian dissolves to a sliver of shadow and reforms on the far pad, which glows first.
+  // A sink: it drops through a burning crack in the floor and bursts up from another.
+  vanish(u, j, k, style, feet) {
+    const c = this.c, col = u.signature.color, gone = k < .5 ? k*2 : (1-k)*2,
+      tx = j.x, ty = j.y + (feet - u.y), r = u.size*.55;
+    if (k > 0) {
+      // Mark both ends: where it leaves, and where it will come out.
+      this.glow(u.x, feet, r*(1+gone), style === 'sink' ? '#2a0c04' : '#09010f', .8*gone, .35);
+      if (k < .5) {
+        this.glow(tx, ty, r*(.4+k*1.4), col, .55*k*2, .35);
+        this.oval(tx, ty, r*(.3+k*1.2), r*(.1+k*.4), col+'aa', 3);
+      }
+      this.glow(u.x, feet, r*.7, col, .7*sin(PI*gone), .35);
+    }
+    if (style === 'blink') {
+      if (gone >= .98) return;
+      // Squeezed thin and tall, fading out (or in) with a few rising sparks of its colour.
+      this.fade(1-gone, () => {
+        this.group(u.x, feet, 0, 1-.75*gone, 1+.45*gone);
+        c.translate(-u.x, -feet);
+        this.drawCreature(u);
+        this.end();
+      });
+      for (let i = 0; i < 6 && gone > .05; i++) {
+        const q = (this.clock*1.7 + i/6) % 1;
+        this.glow(u.x + sin(i*2.1)*u.size*.3, feet - q*u.size*1.4, 7, col, (1-q)*gone);
+      }
+      return;
+    }
+    // Sink: clip to the floor line and lower the body through it.
+    if (k > 0) this.line([u.x - r*.9, feet, u.x - r*.3, feet + 6, u.x + r*.2, feet - 4, u.x + r*.9, feet + 3], col, 3 + 4*gone);
+    c.save();
+    c.beginPath();
+    c.rect(u.x - u.size*2, feet - u.size*3, u.size*4, u.size*3 + 6);
+    c.clip();
+    c.translate(0, gone*u.size*1.5);
     this.drawCreature(u);
     c.restore();
   }

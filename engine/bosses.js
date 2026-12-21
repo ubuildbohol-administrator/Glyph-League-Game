@@ -29,6 +29,25 @@ const giantPads = [
   [316,403], [1110,230], [482,514], [1165,356]
 ];
 
+// How each move travels. air: share of a full leap's height. path: eased share of the way at time k.
+// dur: longest it may take. Ground moves bend around the mage instead of running through it.
+const smooth = k => k*k*(3-2*k);
+export const MOVES = {
+  leap:   {air:1,   dur:.68, path:k => k},              // ballistic: steady across, gravity arcs it
+  glide:  {air:.32, dur:.95, path:smooth},              // wings: eases off, floats low, settles
+  charge: {air:0,   dur:.9,  path:smooth},              // heavy: builds speed, then brakes hard
+  dash:   {air:0,   dur:.42, path:k => 1-(1-k)**3},     // burst off the mark, skids to a stop
+  blink:  {air:0,   dur:.72, snap:1, path:k => k<.5 ? 0 : 1},   // dissolves, reforms elsewhere
+  sink:   {air:0,   dur:.86, snap:1, path:k => k<.5 ? 0 : 1}    // sinks into the floor, erupts elsewhere
+};
+// Each arena's guardian has its own repertoire, cycled after the entrance leap.
+const REPERTOIRE = [
+  ['charge','leap'], ['dash','leap','dash'], ['blink','glide'],
+  ['sink','charge','leap'], ['dash','blink','leap'], ['blink','blink','glide'],
+  ['sink','charge'], ['dash','leap','blink'], ['glide','blink','dash'],
+  ['sink','blink','leap','dash']
+];
+
 export function prepareJump(run, u, delay) {
   // A walking guardian can be hit during a jump. Keep its current trajectory.
   if (u.jump) return;
@@ -40,8 +59,13 @@ export function prepareJump(run, u, delay) {
   }
   u.pad = index % sites.length;
   const [x,y] = sites[u.pad];
-  const duration = Math.min(.68, delay * .76);
-  u.jump = {x, y, fromX:u.x, fromY:u.y, duration, progress:0};
+  const list = REPERTOIRE[run.level % REPERTOIRE.length],
+    style = u.moves == null ? 'leap' : list[u.moves % list.length];
+  u.moves = (u.moves ?? -1) + 1;
+  const duration = Math.min(MOVES[style].dur, delay * .76);
+  // Push the middle of a ground path out from the mage so nothing runs through the centre.
+  const mx = (u.x+x)/2-CX, my = (u.y+y)/2-CY, d = Math.hypot(mx,my) || 1, push = MOVES[style].air ? 0 : Math.max(0,330-d);
+  u.jump = {x, y, fromX:u.x, fromY:u.y, duration, progress:0, style, bx:mx/d*push, by:my/d*push*.6, travel:0, vx:0, vy:0, ax:0};
   u.rest = delay;
   u.channel = 0;
   u.kick = 0;
@@ -50,13 +74,22 @@ export function prepareJump(run, u, delay) {
 export function stepJump(run, u, dt) {
   const j = u.jump;
   if (!j) return;
+  const move = MOVES[j.style || 'leap'];
   u.rest = Math.max(0, u.rest-dt);
   const k = clamp(1-u.rest/j.duration);
   if (k > 0 && !j.progress) run.notify('leap', u);
   j.progress = k;
-  u.x = mix(j.fromX, j.x, k);
-  u.y = mix(j.fromY, j.y, k);
-  u.lift = clamp(u.y - (u.anchored ? 218 : 198), 0, 195) * 4*k*(1-k);
+  const s = move.path(k), bend = 4*s*(1-s), px = u.x, py = u.y;
+  u.x = mix(j.fromX, j.x, s) + j.bx*bend;
+  u.y = mix(j.fromY, j.y, s) + j.by*bend;
+  u.lift = clamp(u.y - (u.anchored ? 218 : 198), 0, 195) * 4*k*(1-k) * move.air;
+  // Real velocity and acceleration, so the body can lean into a burst and back against the brake.
+  if (dt > 0 && k > 0 && !move.snap) {
+    const vx = (u.x-px)/dt, vy = (u.y-py)/dt;
+    j.ax = mix(j.ax, (vx-j.vx)/dt, .35);
+    j.vx = vx; j.vy = vy;
+    j.travel += Math.hypot(u.x-px, u.y-py);
+  }
   const dx = (u.x-CX)/614, dy = (u.y-CY)/280;
   u.a = Math.atan2(dy,dx);
   u.r = Math.hypot(dx,dy);

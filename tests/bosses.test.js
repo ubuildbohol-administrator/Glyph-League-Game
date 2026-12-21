@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { signatures } from '../engine/bosses.js';
+import { signatures, MOVES } from '../engine/bosses.js';
 import { Run } from '../engine/simulation.js';
 import { WAVES } from '../engine/catalog.js';
 
@@ -84,4 +84,26 @@ test('each unblocked signature has a distinct gameplay consequence', () => {
     ];
     assert.ok(checks[i],boss.signature.name);
   }
+});
+
+test('every arena guardian enters with a leap, then moves its own way', () => {
+  const sets = [];
+  for (let i=0; i<WAVES.length; i++) {
+    const {run,boss} = encounter(i);
+    assert.equal(boss.jump.style,'leap');
+    const styles = [];
+    for (let j=0; j<3; j++) {
+      until(run,()=>!boss.jump);
+      run.barrier = 20;
+      until(run,()=>boss.jump);
+      styles.push(boss.jump.style);
+      // Ground runs, teleports and sinks never leave the floor.
+      if (!MOVES[boss.jump.style].air) {
+        until(run,()=>boss.jump?.progress>.3);
+        assert.equal(boss.lift,0);
+      }
+    }
+    sets.push(styles.join());
+  }
+  assert.equal(new Set(sets).size,WAVES.length);
 });

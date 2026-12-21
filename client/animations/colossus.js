@@ -3,6 +3,7 @@
 import { sin, cos, clamp, PI } from '../../engine/math.js';
 import { lathe, tube, blade, join, curve, taper, rotX, rotY, rotZ, add, sub, mul, rgb, render, flame, skin } from './mesh.js';
 import { ATLAS } from '../paint.js';
+import { drawGiant } from './monsters.js';
 
 // Three original demons: the Cinder Tyrant look (III), the Void Archfiend (VI), the Blood Seraph (IX).
 const LOOKS = [
@@ -83,6 +84,9 @@ function build(kind, low) {
 // Reuse just the local pose between mesh updates. The jump, landing shadow
 // and projectile origins remain in world space and move on every frame.
 export function drawColossus(p, u, death = 0) {
+  // The baked Hyper3D model, once its sheet has loaded; the mesh demon stands in until then.
+  const baked = drawGiant(p, u, death || (u.live ? 0 : 1e-3));
+  if (baked) return baked;
   if (death || !u.live) return pose(p, u, death);
   const main = p.c, detail = p.detail ?? 2;
   const cache = u.poseCache ??= {canvas:document.createElement('canvas')};
