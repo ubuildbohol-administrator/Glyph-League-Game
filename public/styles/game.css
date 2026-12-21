@@ -618,6 +618,44 @@ form .link {
   width: min(895px,95vw);
 }
 
+.atlas .race-actions {
+  grid-template-columns: 1fr 1.3fr 1.3fr;
+  gap: 8px;
+}
+.atlas .race-actions button {
+  padding: 7px;
+  font-size: 13px;
+}
+.atlas .tabs {
+  margin-top: 14px;
+}
+.mage-preview {
+  float: right;
+  margin: -12px 14px 0;
+}
+.mage-preview .sprite {
+  height: 86px;
+}
+.mage-preview + p {
+  min-height: 72px;
+}
+.hue-1 { filter: hue-rotate(210deg); }
+.hue-2 { filter: hue-rotate(100deg); }
+.hue-3 { filter: hue-rotate(40deg); }
+.hue-4 { filter: hue-rotate(245deg); }
+@media (max-width: 650px) {
+  .atlas .race-actions {
+    grid-template-columns: repeat(2, minmax(0,1fr));
+  }
+  .atlas .race-actions .gold {
+    grid-column: 1/-1;
+  }
+  .atlas .schools {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
 .maps {
   display: grid;
   grid-template-columns: repeat(3,1fr);

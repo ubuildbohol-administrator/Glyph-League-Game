@@ -34,16 +34,17 @@ export function mount() {
     previous = 0,
     cost = 0,
     changed = 0,
+    interval = 0,
     cap = 2,
     capUntil = 0;
   assets().then(images => {
     if (controller.signal.aborted) return;
     game = new Game(canvas, images);
-    game.detail = [2, 2, 0][game.opts.graphics];
+    game.detail = [1, 2, 0][game.opts.graphics];
     function resize() {
       const rect = canvas.getBoundingClientRect();
-      // At the lowest detail the canvas also stops rendering above its native 1600x900 to spare fill rate.
-      const scale = Math.max(.5, Math.min(game.detail === 0 ? 1 : 1.35, Math.max(rect.width / 1600, rect.height / 900) * window.devicePixelRatio));
+      // Cap pixel fill per tier independently of the physical device scale.
+      const scale = Math.max(.5, Math.min([.7, 1, 1.25][game.detail], Math.max(rect.width / 1600, rect.height / 900) * window.devicePixelRatio));
       const w = Math.round(1600 * scale),
         h = Math.round(900 * scale);
       if (canvas.width !== w || canvas.height !== h) {
@@ -100,23 +101,25 @@ export function mount() {
     });
     // Auto graphics: watch how long each frame takes to draw and step detail down before the game stutters,
     // then back up once there has been room to spare for a while.
-    function govern(ms, now) {
+    function govern(ms, now, dt) {
       const fixed = [null, 2, 0][game.opts.graphics];
       if (fixed != null) return void (game.detail !== fixed && (game.detail = fixed, resize()));
       cost = cost ? cost * .9 + ms * .1 : ms;
-      if (game.screen !== 'play') return;
+      if (game.screen !== 'play') { interval = 0; return; }
+      // Drawing may be queued by the GPU. Include missed animation frames.
+      interval = interval * .9 + Math.min(dt * 1000, 65) * .1;
       if (now > capUntil) cap = 2;
       let next = game.detail;
-      if (cost > 11 && now - changed > 1500 && next > 0) {
+      if ((cost > 11 || interval > 24) && now - changed > 850 && next > 0) {
         next--;
         // Don't climb straight back to the level that just stuttered.
         cap = next;
         capUntil = now + 30000;
-      } else if (cost < 5 && now - changed > 6000 && next < cap) next++;
+      } else if (cost < 5 && interval < 18 && now - changed > 6000 && next < cap) next++;
       if (next !== game.detail) {
         game.detail = next;
         changed = now;
-        cost = 0;
+        cost = interval = 0;
         resize();
       }
     }
@@ -131,7 +134,7 @@ export function mount() {
         previous = time;
         const begun = performance.now();
         game.render();
-        govern(performance.now() - begun, time);
+        govern(performance.now() - begun, time, dt);
         if (!view.keys.hidden) view.touchPrompt();
       }
       frame = requestAnimationFrame(paint);

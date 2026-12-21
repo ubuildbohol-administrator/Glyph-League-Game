@@ -60,6 +60,7 @@ export class Orchestra {
   levels() {
     const a = this.ac;
     if (!a) return;
+    this.master.gain.cancelScheduledValues(a.currentTime);
     for (const [node, v] of [[this.master, this.opts.mute ? 0 : .78], [this.melody, this.opts.music ? .51 : 0], [this.effects, this.opts.sfx ? .78 : 0]]) node.gain.setTargetAtTime(v, a.currentTime, .025);
   }
 
@@ -183,6 +184,32 @@ export class Orchestra {
       case 'hover':
         this.note(740, .075, .042);
         break;
+      case 'finisher': {
+        const t = this.ac.currentTime;
+        this.master.gain.setTargetAtTime(.012, t, .014);
+        this.master.gain.setTargetAtTime(.78, t+.16, .012);
+        this.thump(155, 34, .76, .62, .18);
+        this.chime(330, [0,7,12,19], .09, .22);
+        break;
+      }
+      case 'pulse':
+        this.thump(95, 44, .18, .22);
+        this.thump(82, 43, .15, .16, .19);
+        break;
+      case 'warning': {
+        const pan = this.ac.createStereoPanner();
+        pan.pan.value = i;
+        pan.connect(this.effects);
+        this.note(480, .24, .09, 'triangle', 0, 780, .01, pan);
+        break;
+      }
+      case 'perfect':
+        this.chime(880, [0, 7], .045, .045);
+        break;
+      case 'shatter':
+        this.hiss('highpass', 5200, 1500, .34, .17);
+        this.chime(659, [12, 7, 3, 0], .035, .09);
+        break;
       case 'key':
         // Keycap click plus a soft rising note for each correct letter.
         this.hiss('highpass', 3800, 3800, .025, .06, 0, .001);
@@ -236,6 +263,15 @@ export class Orchestra {
         this.hiss('lowpass', 160, 70, 2.4, .26, 0, .35);
         this.grit(2, .035, .2, 1200, 18);
         break;
+      case 'leap':
+        this.hiss('bandpass', 260, 2100, .37, .2, 0, .06);
+        break;
+      case 'slam':
+        this.thump(115, 28, .48, .46);
+        this.hiss('lowpass', 1300, 90, .53, .3);
+        this.grit(.36, .072, .03, 1100, 8);
+        this.note([988,196,330,440,147,220,784,110,659,82][i],.55,.095,'triangle',.035);
+        break;
       case 'erupt':
         this.thump(78, 28, .55, .62);
         this.hiss('lowpass', 1700, 110, .65, .48, 0, .002);
@@ -280,6 +316,16 @@ export class Orchestra {
         this.rush(65, 430, 1.1, .36, .03, .33);
         this.growl(70, 1.3, .22, .15);
         break;
+      case 'gather': {
+        const tone = [123,185,165,110,73][i];
+        this.note(tone, .72, .13, 'triangle', 0, tone*2, .15);
+        if (i === 4) {
+          this.rush(150, 1150, 1.48, .24, .54, .88);
+          this.note(94, 1.59, .18, 'sine', .49, 34, .72);
+        }
+        this.hiss('bandpass', 180, 2400, i===4 ? 1.6 : .87, .17, 0, .28);
+        break;
+      }
       case 'skill':
         if (i === 0) {
           // Chain Lightning: the crack and roll of real thunder.

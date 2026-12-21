@@ -96,7 +96,13 @@ export class Interface extends Arena {
     this.vfade(0, 151, '#020712fa', '#030c1cbe', '#050b1600');
     this.vfade(705, 201, '#03091700', '#020a19da', '#020818ff');
     this.topControls(true);
-    this.caps(this.ranked ? 'Ranked' : this.duel ? 'Versus' : 'Practice', 1135, 56, 15, this.ranked || this.duel ? GOLD : DIM, 2.3);
+    this.caps(this.ranked ? 'Ranked' : this.duel ? 'Versus' : this.race?.period || (r.endless ? 'Round ' + r.round : r.expedition ? r.schoolName : 'Practice'), 1135, 56, 15, this.ranked || this.duel ? GOLD : DIM, 2.3);
+    if (this.race) {
+      const second = Math.floor(this.tick / 60);
+      const pace = this.ghost ? (second ? this.ghost.splits[second-1] ?? this.ghost.score : 0) : 0;
+      const delta = r.score - pace;
+      this.text(this.ghost ? 'Ghost  ' + (delta>=0 ? '+' : '') + delta : 'Set your pace', 1135, 87, 17, delta>=0 ? MINT : RED);
+    }
     // Vitality and streak
     this.oval(81, 63, 42, 42, '#102232');
     this.ring(81, 63, 43, GOLD, 1.6);
@@ -219,10 +225,13 @@ export class Interface extends Arena {
       this.icon('crown', x - 121, y + 1, 23, u.color);
       this.caps(u.name, x - 101, y, 14, IVORY, 1.3, 'left');
       this.text(u.hp + ' / ' + u.max, x + 126, y, 17, u.color, 'JostBold', 'right');
+      this.box(x-142,y+24,284,28,'#060c1be6',null,5);
+      const cue = u.jump ? 'Landing' : u.signature.name;
+      this.text(cue + (r.has('Sunbreaker') ? '   ·   Sun ' + (u.struck%3) + '/3' : ''), x, y+38, 16, u.signature.color, 'JostBold');
       this.rect(x - 132, y + 19, 264 * u.channel, 4, u.channel > .72 ? RED : u.color);
     }
-    if (u && u.channel > .76 && !this.toast) {
-      this.banner('Interrupt ' + u.name + '  ·  ' + u.word, RED, 662);
+    if (u && u.channel > .52) {
+      this.banner((u.anchored ? 'Dodge' : 'Interrupt') + '  ·  ' + u.word + '  ·  ' + ((1-u.channel)*u.chargeTime*r.diff.travel).toFixed(1) + 's', RED, 662);
     } else if (this.announce) {
       const {
         life,

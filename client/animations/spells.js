@@ -138,8 +138,42 @@ export function shatter(p) {
   p.sound.cue('shatter');
 }
 
+// Wind curls and a wake mark the direction of flight, even in a still frame.
+export function windWake(p,x,y,w,side,k,t) {
+  p.group(x,y,side*-.46,side*w,w);
+  p.alpha(k);
+  for(let i=0;i<(p.detail?6:3);i++) {
+    const path=[];
+    for(let j=0;j<=12;j++) {
+      const f=j/12;
+      path.push(-f*(1.34+.22*i), (i-2.5)*.126+sin(t*17+i+f*6)*(.03+.11*f));
+    }
+    p.line(path,i%2?'#aeffddac':'#80eaff86',.025-i*.002);
+    p.diamond(path[16],path[17],.056,.014,'#f1fff4');
+  }
+  p.oval(0,0,.67,.32,'#bdfff3da',.017,t*8,t*8+4.9,.26);
+  p.end();
+}
+
+export function shieldImpact(p,x,y,w,side,k) {
+  p.group(x,y,0,side*w,w);
+  p.alpha(k);
+  p.glow(0,0,.83,'#ffb136',.92);
+  const plate=[];
+  for(let j=0;j<6;j++) {
+    const a=j*PI/3;
+    plate.push(.19*sin(a),.63*cos(a));
+    p.line([0,0,sin(a)*.4,cos(a)*.84],'#fff4c1ad',.014);
+  }
+  p.line(plate,'#ffba4950',0,true);
+  p.line(plate,'#ffea9f',.026,false,true);
+  p.star(0,0,.42,'#fff9cb',0,.47);
+  p.end();
+}
+
 // Wind Burst: curling gusts race outward and tear up leaves and grit.
 export function gale(p) {
+  for (const u of p.run.nearest()) u.fxGale=.45;
   for (let i = 0; i < (p.opts.low ? 16 : 46); i++) {
     p.gusts.push({
       a: rand(0, TAU),
@@ -227,12 +261,13 @@ export function nova(p) {
 }
 
 // A reflected blow lights up the Aegis hexes nearest the impact.
-export function ripple(p, u) {
+export function ripple(p, u, delayed=false) {
+  u.fxWard=.32;
   const dx = u.x - CX,
     dy = u.y - (CY - 14),
     d = Math.hypot(dx, dy) || 1;
   p.ripples.push({ x: dx / d * 112, y: dy / d * 112, age: 0 });
-  p.sound.cue('reflect');
+  if(!delayed) p.sound.cue('reflect');
 }
 
 export function stepSpells(p, dt) {

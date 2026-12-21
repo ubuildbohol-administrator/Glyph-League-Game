@@ -183,7 +183,7 @@ function eclipse(p, t) {
 export function terrain(p, t, level) {
   const low = p.opts.low;
   if (!low) [shrine, citadel, eclipse][level](p, t);
-  masonry(p, low ? 0 : t, level, low ? 0 : p.skillLight);
+  masonry(p, low ? 0 : t, level, low || !p.detail ? 0 : p.skillLight);
 }
 
 // A charging enemy telegraphs its release along the line to the player.

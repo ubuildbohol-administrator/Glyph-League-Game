@@ -4,10 +4,13 @@ import { MODES, STAGES, TYPES, WAVES, SKILLS, relicsFor } from '../engine/catalo
 import { Painter } from './paint.js';
 import { portrait } from './animations/burrow.js';
 import { Duel } from './duel.js';
+import { signatures } from '../engine/bosses.js';
+import { schools } from '../engine/expedition.js';
+import { styles, challenge, saveJournal } from './records.js';
 const buttons = (key, text, style = 'link', symbol = '') => `<button type="button" class="${style}" data-action="${key}">${symbol ? icon(symbol) : ''}${text}</button>`;
 const control = (key, label, symbol) => `<button type="button" data-action="${key}" class="tool" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
 const encode = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", "&#39;");
-const GRAPHICS = [['Auto', 'Auto lowers detail the moment the game would stutter and raises it back when there is room.'], ['High', 'High paints every creature in full detail.'], ['Smooth', 'Smooth keeps the art colours but skips painted detail and soft shadows for the steadiest frame rate.']];
+const GRAPHICS = [['Auto', 'Auto lowers detail the moment the game would stutter and raises it back when there is room.'], ['High', 'High paints every creature in full detail.'], ['Smooth', 'Smooth keeps 3D bosses, uses painted minions and reduces particles and resolution.']];
 const menuArt = i => `<span class="sprite s${i}" aria-hidden="true"></span>`;
 const format = n => n.toLocaleString('en-US');
 const note = 'Ranked games send in-game letters, spell actions and timing for score checks. Only your name and game statistics appear on the board.';
@@ -84,7 +87,7 @@ export class Lobby {
 
   touchPrompt() {
     const run = this.game.run;
-    const enemies = run.nearest().sort((a, b) => Number(!!b.guardian) - Number(!!a.guardian));
+    const enemies = run.nearest().filter(u => run.visible(u)).sort((a, b) => Number(!!b.guardian) - Number(!!a.guardian));
     const label = run.lock ? run.input + ' · ' + run.lock.word.slice(run.input.length) : enemies.slice(0, 5).map(u => u.word).join('   ');
     if (this.touchLabel !== label) {
       this.keys.querySelector('output').textContent = label || 'Get ready';
@@ -104,7 +107,7 @@ export class Lobby {
 
   async refreshBest() {
     const field = this.root.querySelector('#record');
-    field.innerHTML = icon('diamond') + '<span>Ten arenas</span><i></i><span>60 seconds each</span>';
+    field.innerHTML = icon('diamond') + '<span>Ten arenas</span><i></i><span>90s waves &amp; boss fights</span>';
     // Warm the board the Leaderboard button opens first, so it shows without waiting.
     call('board', undefined, { stage: 0, period: 'today', offset: 0 }).then(d => this.boards.set('0|today|0', d), () => {});
     if (!this.me?.profile) return;
@@ -144,7 +147,7 @@ export class Lobby {
       return;
     }
     const clear = r.state === 'clear';
-    const pick = clear ? relicsFor(r.level).map((item, i) => buttons('relic' + i, '<b>' + item.title + '</b> · ' + item.desc, g.selected === i ? 'chosen' : 'relic')).join('') : '';
+    const pick = clear ? (r.offers?.() ?? relicsFor(r.level)).map((item, i) => buttons('relic' + i, '<b>' + item.title + '</b> · ' + item.desc, g.selected === i ? 'chosen' : 'relic')).join('') : '';
     const action = clear ? 'next' : g.ranked ? 'ranked' : r.state === 'lost' ? 'retry' : 'start';
     const label = g.upload === 'error' ? 'Retry save' : g.upload === 'waiting' ? 'Saving…' : clear ? 'Continue' : g.ranked ? 'New run' : 'Play again';
     this.quick.innerHTML = (g.ranked ? '<p>' + encode(g.submissionMessage) + '</p>' : '') + pick + buttons(action, label, 'gold') + '<div>' + buttons('board', 'Leaderboard') + buttons('home', 'Home') + '</div>';
@@ -223,9 +226,30 @@ export class Lobby {
       }
       return;
     }
+    if (code === 'journal') return this.journal();
+    if (code.startsWith('look-')) {
+      const part = code.slice(5);
+      const unlocked = styles.filter(s => s[2] <= g.book.chain);
+      g.book[part] = (g.book[part]+1) % unlocked.length;
+      saveJournal(g.book);
+      return this.journal();
+    }
+    if (code.startsWith('variant-')) {
+      this.variant = code.slice(8);
+      return this.practice();
+    }
+    if (code.startsWith('school-')) {
+      this.school = Number(code.slice(7));
+      return this.practice();
+    }
+    if (code.startsWith('race-')) {
+      const race = challenge(code.slice(5));
+      this.dismiss();
+      return g.practice(race.level, 1, 'Expedition', race.school, race);
+    }
     if (code.startsWith('arena-')) {
       this.dismiss();
-      g.practice(Number(code.slice(6)));
+      g.practice(Number(code.slice(6)), g.opts.mode, this.variant, this.school);
       return;
     }
     if (code.startsWith('mode-')) {
@@ -393,35 +417,69 @@ export class Lobby {
       <div class="error" role="alert">${encode(d.error || '')}</div>`, 'Versus');
   }
 
+  journal() {
+    const b = this.game.book;
+    const title = b.chain >= 30 ? 'Ascendant' : b.chain >= 15 ? 'Master' : b.chain >= 5 ? 'Arcanist' : 'Initiate';
+    this.frame('atlas', 'Mage journal', `
+      <div class="mage-preview hue-${b.skin}">${menuArt(0)}</div><p>${title} · Best score ${format(b.best)} · Longest chain ${b.chain}</p>
+      <div class="switches">${['skin','staff','spell','familiar'].map(part => buttons('look-'+part,
+        part.toUpperCase()+'<span>'+(!b[part] && part==='familiar' ? 'None' : styles[b[part]][0])+'</span>')).join('')}</div>
+      <p class="fine">Tap to cycle styles. Unlock Orchid at 5 clean words, Aurora at 15 and Solar at 30.</p>
+      <h3>Arena mastery · ${b.arenas.length}/10</h3>
+      <p>${b.arenas.map(i => '✦ '+STAGES[i].name).join(' · ') || 'Clear an arena to earn its badge.'}</p>
+      ${buttons('practice','Back to practice','outline')}
+      <h3>Recent matches · This device</h3>
+      ${b.history.map(m => `<p class="fine">${encode(m.date)} · ${encode(m.mode)} · ${STAGES[m.level].name} · ${encode(m.result)} · ${format(m.score)} pts</p>`).join('') || '<p>Finish a match to start your history.</p>'}`, 'Local profile');
+  }
+
   practice() {
+    this.variant ??= 'Classic';
+    this.school ??= 0;
+    const races = ['Daily','Weekly'].map(period => {
+      const race = challenge(period), best = this.game.book.races[period];
+      return buttons('race-'+period, period+' · '+schools[race.school][0]+' · '+STAGES[race.level].numeral+
+        (best?.id === race.id ? ' · '+format(best.score) : ''), 'outline');
+    });
     this.frame('atlas', 'Practice', `
-      <p>Pick a speed and a starting arena. Practice scores stay off the leaderboard.</p>
+      <div class="actions race-actions">${buttons('journal','Mage journal','gold')}${races.join('')}</div>
+      <p class="fine">Race your best local score each second. Daily and weekly races use Arcanist speed and reset at midnight UTC and Monday UTC.</p>
+      <div class="tabs mode">${['Classic','Expedition','Endless'].map(v => buttons('variant-'+v,v,this.variant===v?'active':'')).join('')}</div>
+      ${this.variant==='Classic' ? '<p>90-second waves and timed bosses. Pick a speed and arena.</p>' :
+        `<p>${this.variant==='Endless'?'Start at the shrine. Each round gets faster.':'60-second waves, elite enemies and relics.'} Choose your magic.</p>
+        <div class="tabs schools">${schools.map(([name],i) => buttons('school-'+i,name,i===this.school?'active':'')).join('')}</div>
+        <p class="fine">${schools[this.school][2]} One mistake per arena is forgiven after a chain of five.</p>`}
       <div class="tabs mode">${MODES.map((m, i) => buttons('mode-' + i, m.name, this.game.opts.mode === i ? 'active' : '')).join('')}</div>
-      <div class="maps">${STAGES.map((s, i) => {
+      <div class="maps">${STAGES.slice(0,this.variant === 'Endless' ? 1 : STAGES.length).map((s, i) => {
       const boss = TYPES[WAVES[i].guardian],
         len = WAVES[i].guardLength + [-3, 0, 2][this.game.opts.mode];
       return `<button class="map map${s.theme}" data-action="arena-${i}">
           <span class="chapter">Stage ${s.numeral}</span>${menuArt(boss.sprite)}
           <span class="arena-name">${s.name}</span><span class="guardian">${WAVES[i].title}</span>
-          <small>${len}–${len + 1} letter boss words</small></button>`;
+          <small>${WAVES[i].colossus ? 'Dodge each attack' : Math.min(15,len)+'–'+Math.min(15,len+1)+' letter boss words'}</small></button>`;
     }).join('')}</div>`, 'Training grounds');
   }
 
   options() {
-    const fields = [['mute', 'Master sound'], ['music', 'Music'], ['sfx', 'Spell sounds'], ['low', 'Reduced motion'], ['fullscreen', 'Full screen']];
+    const fields = [['mute', 'Master sound'], ['music', 'Music'], ['sfx', 'Spell sounds'], ['cinematics', '3D skill and boss scenes'], ['low', 'Reduced motion'], ['steady', 'Disable shake'], ['subtle', 'Lighter effects'], ['fullscreen', 'Full screen']];
     this.frame('options', 'Settings', `<div class="switches">${fields.map(([id, label]) => {
       const value = id === 'fullscreen' ? !!document.fullscreenElement : id === 'mute' ? !this.game.opts.mute : this.game.opts[id];
       return `<button data-action="${id}" role="switch" aria-checked="${value}">${label}<span>${value ? 'On' : 'Off'}</span></button>`;
-    }).join('')}<button data-action="graphics" aria-label="Graphics: ${GRAPHICS[this.game.opts.graphics][0]}. Press to change.">Graphics<span>${GRAPHICS[this.game.opts.graphics][0]}</span></button></div><p class="fine">${GRAPHICS[this.game.opts.graphics][1]} Reduced motion steadies the camera and simplifies terrain effects.</p>`);
+    }).join('')}<button data-action="graphics" aria-label="Graphics: ${GRAPHICS[this.game.opts.graphics][0]}. Press to change.">Graphics<span>${GRAPHICS[this.game.opts.graphics][0]}</span></button></div><p class="fine">${GRAPHICS[this.game.opts.graphics][1]} Typing skips a skill scene. Reduced motion disables cut-ins and steadies the camera.</p>`);
   }
 
   book(enemies = false) {
     this.frame('manual', enemies ? 'Bestiary' : 'Spellbook', `
       <div class="tabs">${buttons('book', 'Spells', enemies ? '' : 'active')}${buttons('enemies', 'Enemies', enemies ? 'active' : '')}</div>
       ${enemies ? `<div class="bestiary">${Object.entries(TYPES).map(([key, u], i) => `<div>${key === 'burrower' ? '<canvas class="sprite worm" width="124" height="124" aria-hidden="true"></canvas>' : menuArt(u.sprite)}<span><strong>${u.name}</strong><small>${['A single word banishes it.', 'Fast flight, shorter word.', 'Two layers of armor.', 'Splits into two wisps.', 'Hunt it before it catches up.', 'Zigzags around your spells.', 'Tunnels unseen, then bursts up halfway in.', 'Guards stages I, IV, VII', 'Guards stages II, V, VIII', 'Demon of III, VI, IX: type its attack word to dodge. Guards X.'][i]}</small></span></div>`).join('')}</div>
-      <p class="fine">Guardians grow tougher and charge faster on every stage. A full guardian ring costs two health. Strike the guardian to reset it.</p>` : `<p>Type an enemy’s word to attack. The first letter selects it. Space releases the target and Backspace removes a letter.</p>
+      <p class="fine">Guardians grow tougher and charge faster on every stage. Strike a guardian to reset its charge before the ring fills.</p>
+      <h3>Guardian landings</h3>
+      <p class="fine">The ring marks the landing. Type the word before the attack reaches you. Ward blocks damage and the extra effect. Frost pauses jumps.</p>
+      ${signatures.map((s,i) => `<p class="fine"><strong>${STAGES[i].numeral} · ${WAVES[i].title} · ${s.name}</strong> — ${s.description}</p>`).join('')}
+      <h3>Expedition and Endless</h3>
+      <p class="fine">Summoners call wisps. Shielders block one hit on a nearby minion. Healers restore wounded foes. Assassins dash after a warning. Catch a Mimic within four seconds for bonus points.</p>
+      <p class="fine">At 70% health a colossus can summon wisps and power up its signature attack. At 35% its attacks accelerate again.</p>` : `<p>Type an enemy’s word to attack. The first letter selects it. Space releases the target and Backspace removes a letter.</p>
       <div class="spell-list">${SKILLS.map((s, i) => `<div><kbd>${i + 1}</kbd><b style="color:${s.color}">${s.word}</b><span>${s.desc}</span><small>${s.charge ? '10 charge' : s.cd + ' sec'}</small></div>`).join('')}</div>
-      <p class="fine">Type a spell or press its number. Ten kills earn one Ward or Nova. Every fifth clean word raises your score multiplier. Monsters come for 1:30, then defeat the guardian and clear every monster to advance. Boss arenas have no clock: your kill time is recorded.</p>`}
+      <p class="fine">Type a spell or press its number. Ten kills earn one Ward or Nova. Every five clean words raise your kill multiplier up to 2× at 20. Reach 30 for spectral wings. Classic waves run for 90 seconds and Expedition waves for 60. Then defeat the guardian and clear every monster to advance. Boss arenas have no clock: your kill time is recorded.</p>`}
     `, 'Field guide');
     for (const canvas of this.dialog.querySelectorAll('canvas.worm')) portrait(canvas, Painter);
   }

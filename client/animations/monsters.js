@@ -167,11 +167,11 @@ const POSE = {
     parts.push([M.robe, up], [M.hood, up], [M.face, up], [M.eye, face], [M.gem, q => up(add(q, [0, .58, .16]))], [M.arm, limb(1)], [M.arm, limb(-1)]);
     return { parts, eyes: [face([0, .015, 0])], eye: '#ff7fd0', eyeSize: .09, hot: '#ff9ce0' };
   },
-  miniboss(M, t, st) {
+  miniboss(M, t, st, raise=0) {
     const bob = -.02 * Math.abs(sin(st)),
       body = q => add(rotY(q, .1 * sin(st)), [0, bob, 0]);
     const leg = d => q => add(rotX(q, d * .5 * sin(st)), [d * .1, .38, 0]);
-    const limb = d => q => body(add(rotX(rotZ([d * q[0], q[1], q[2]], d * .15), d > 0 ? -.5 : -d * .35 * sin(st)), [d * .24, .74, 0]));
+    const limb = d => q => body(add(rotX(rotZ([d * q[0], q[1], q[2]], d * (.15+raise*.43)), d > 0 ? -.5-raise*1.43 : -d * .35 * sin(st)-raise*.62), [d * .24, .74, 0]));
     const sword = q => limb(1)(add(rotX(q, -.75 + .12 * sin(t * 1.6)), [.04, -.27, .2]));
     const cape = q => body([q[0], q[1], q[2] - .08 * sin(t * 3 + q[1] * 5) * (.8 - q[1])]);
     return {
@@ -189,12 +189,12 @@ const POSE = {
       }
     };
   },
-  boss(M, t) {
+  boss(M, t, st, raise=0) {
     const h = .04 + .03 * sin(t * 2),
       up = q => add(q, [0, h, 0]),
       rag = q => up([q[0] + .03 * sin(t * 4 + q[0] * 9) * clamp(.4 - q[1]) * 3, q[1], q[2]]);
-    const wingT = d => q => up(add(rotY(rotZ([d * q[0], q[1], q[2]], d * .18 * sin(t * 1.6)), d * -.35), [d * .1, .72, -.08]));
-    const limb = d => q => up(add(rotZ([d * q[0], q[1], q[2]], d * .15 * sin(t * 1.4 + d)), [d * .16, .66, .03]));
+    const wingT = d => q => up(add(rotY(rotZ([d * q[0], q[1], q[2]], d * (.18 * sin(t * 1.6)+raise*.46)), d * -.35), [d * .1, .72, -.08]));
+    const limb = d => q => up(add(rotZ([d * q[0], q[1], q[2]], d * (.15 * sin(t * 1.4 + d)+raise*1.84)), [d * .16, .66, .03]));
     return {
       parts: [[M.wing, wingT(1)], [M.wing, wingT(-1)], [M.robe, rag], [M.head, up], [M.arm, limb(1)], [M.arm, limb(-1)]],
       eyes: [-1, 1].map(d => up([d * .035, .86, .09])),
@@ -210,11 +210,11 @@ const POSE = {
   }
 };
 
-function golemPose(M, t, st) {
+function golemPose(M, t, st, raise=0) {
   const bob = -.03 * Math.abs(sin(st)),
     body = q => add(rotY(q, .08 * sin(st)), [0, bob, 0]);
   const leg = d => q => add(rotX(q, d * .45 * sin(st)), [d * .14, .34, 0]);
-  const limb = d => q => body(add(rotX(rotZ([d * q[0], q[1], q[2]], d * .14), -d * .4 * sin(st)), [d * .32, .7, 0]));
+  const limb = d => q => body(add(rotX(rotZ([d * q[0], q[1], q[2]], d * (.14+raise*.69)), -d * .4 * sin(st)-raise*1.83), [d * .32, .7, 0]));
   return {
     parts: [[M.leg, leg(1)], [M.leg, leg(-1)], [M.gems, body], [M.torso, body], [M.head, body], [M.limb, limb(1)], [M.limb, limb(-1)]],
     eyes: [-1, 1].map(d => body([d * .04, .84, .09])),
@@ -263,11 +263,22 @@ let stagger = 0;
    o: tilt (lean in radians), roll (knocked-over corpses, about the feet), flash, char, alpha, shadow,
    bake (a live walker: its model may be kept as a bitmap and reused for a frame or two at lower detail). */
 export function drawMonster(p, u, x, y, w, o = {}) {
-  // The 3D pose is redrawn every 2nd frame (every 3rd at Smooth); position still moves every frame.
-  const hold = o.bake && !p.opts.low ? [3, 2, 2][p.detail ?? 2] : 1,
+  // In Smooth, small foes use their painted atlas frame. Guardians retain
+  // articulated meshes and the normal animation clock on every tier.
+  if (p.detail === 0 && !u.guardian && u.sprite != null) {
+    const angle = o.roll || o.tilt || 0;
+    p.sprite(u.sprite,x,y,w*.91,u.x>CX,angle);
+    if (o.flash) p.whiteSprite(u.sprite,x,y,w*.91,u.x>CX,angle,o.flash);
+    if (o.char) p.whiteSprite(u.sprite,x,y,w*.91,u.x>CX,angle,o.char,'#100815');
+    return;
+  }
+  // Give guardians priority over minion poses. Movement and aiming still
+  // follow the live simulation, even while a cached pose is on screen.
+  const cadence = u.guardian ? [4,3,2] : [4,4,3];
+  const hold = o.bake ? cadence[p.detail ?? 2] : 1,
     b = u.baked;
   // Counted in frames, so a slow device reuses just as often; a long gap (pause, tab switch) redraws.
-  if (hold > 1 && b && b.hold === hold && !o.flash && !b.flash && ++b.uses < hold && Math.abs(p.clock - b.clock) < .15 && Math.abs(b.w - w) < w * .02) {
+  if (hold > 1 && b && b.hold === hold && (o.flash || 0) === b.flash && ++b.uses < hold && Math.abs(p.clock - b.clock) < .15 && Math.abs(b.w - w) < w * .04) {
     p.c.drawImage(b.canvas, x - b.ox, y - b.oy, b.W, b.H);
     glint(p, b.look, x - b.x, y - b.y);
     return b.at;
@@ -289,8 +300,8 @@ function bake(p, u, x, y, w, o, hold) {
   const g = b.ctx ??= b.canvas.getContext('2d');
   const pw = Math.ceil(W * k), ph = Math.ceil(H * k);
   if (b.canvas.width < pw || b.canvas.height < ph) {
-    b.canvas.width = pw;
-    b.canvas.height = ph;
+    b.canvas.width = Math.ceil(pw / 32) * 32;
+    b.canvas.height = Math.ceil(ph / 32) * 32;
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, b.canvas.width, b.canvas.height);
@@ -326,16 +337,18 @@ function glint(p, look, dx, dy) {
 
 function model(p, u, x, y, w, o, quiet = false) {
   // Fewer facets when the device is struggling.
-  const low = !!p.opts.low || p.detail === 0,
+  const low = !!p.opts.low || p.detail === 0 || (!u.guardian && p.detail === 1),
     type = BUILD[u.type] ? u.type : 'basic',
     key = type + low;
   if (!cache.has(key)) cache.set(key, BUILD[type](low ? 5 : 7));
-  const t = p.clock + u.phase,
+  const t = (u.fxFrozenAt ?? p.clock) + u.phase,
     // Like the portraits, every creature faces the camera, only turned partway toward the mage.
-    yaw = .8 * Math.atan2(CX - u.x, Math.abs(CY - u.y) / .45 + 300),
-    pose = POSE[type](cache.get(key), t, GAIT[u.type] ? stride(u) : 0);
+    yaw = (o.yaw || 0) + .8 * Math.atan2(CX - u.x, Math.abs(CY - u.y) / .45 + 300),
+    pose = POSE[type](cache.get(key), t, GAIT[u.type] ? stride(u) : 0,o.raise);
   const G = q => {
     let r = rotY(q, yaw);
+    if (o.bend) r=about(r,[0,.31,0],v=>rotX(v,o.bend*clamp(q[1]*2)));
+    if (o.jolt) r=about(r,[0,.35,0],v=>rotX(v,o.jolt*clamp(q[1]*1.6)));
     if (o.tilt) r = about(r, [0, .45, 0], v => rotZ(v, -o.tilt));
     return o.roll ? rotZ(r, -o.roll) : r;
   };

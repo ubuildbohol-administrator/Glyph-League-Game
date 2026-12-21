@@ -68,7 +68,7 @@ export class Screens extends Interface {
       this.rule(800, 327, 352, GOLD);
       this.text(lv.name, 800, 411, 97, IVORY, 'Crown');
       this.text(lv.line, 800, 512, 28, WHITE);
-      this.caps('60 seconds', 800, 586, 18, GOLD, 4);
+      this.caps(this.run.timer().up ? 'Timed boss duel' : this.run.duration + ' seconds', 800, 586, 18, GOLD, 4);
       this.caps(this.ranked ? 'Ranked · Timer starts after the gate opens' : 'Enter to skip', 800, 844, 14, DIM, 3);
     });
   }
@@ -99,9 +99,13 @@ export class Screens extends Interface {
     this.rect(0, 0, 1600, 900, '#030819c0');
     this.fade(this.opts.low ? 1 : ease(this.since * 3), () => {
       this.panelFrame(226, 49, 1148, 802);
-      this.caps(clear ? 'Level ' + stage.numeral + '   ·   ' + stage.name : lost ? 'Level ' + stage.numeral + '   ·   ' + stage.name : 'All three arenas cleared', 800, 117, 17, GOLD, 3.6);
+      this.caps(clear ? 'Level ' + stage.numeral + '   ·   ' + stage.name : lost ? 'Level ' + stage.numeral + '   ·   ' + stage.name : 'Final arena cleared', 800, 117, 17, GOLD, 3.6);
       this.text(clear ? 'Arena Cleared' : lost ? r.reason === 'guardian' ? 'Guardian Survived' : 'Your Watch Ends' : 'Eclipse Shattered', 800, 195, 77, lost ? '#ffc1ab' : IVORY, 'Crown');
       this.rule(800, 254, 629);
+      if (this.race) {
+        const best = this.ghost?.score;
+        this.text(!r.keys ? 'Type to set a time' : !best || r.score > best ? 'New personal best' : 'Ghost · ' + best + ' pts', 800, 240, 17, GOLD);
+      }
       this.link('board', 'Leaderboard', 1199, 113, 'trophy', 19);
       this.link('home', 'Home', 338, 113, 'left', 19);
       const lines = [['Score', numeral(stats.score)], ['Defeated', stats.kills], r.bossTime && !lost ? ['Boss time', Math.floor(r.bossTime / 60) + ':' + String(Math.floor(r.bossTime % 60)).padStart(2, '0')] : ['Words', stats.words], ['WPM', scoreLine(r, clear).wpm], ['Accuracy', stats.accuracy == null ? '—' : stats.accuracy + '%']];
@@ -112,8 +116,8 @@ export class Screens extends Interface {
         if (i !== 4) this.line([x + 97, 303, x + 97, 367], '#87795e70');
       }
       if (clear) {
-        this.text(r.level < 2 ? 'Choose a relic for the rest of your run' : 'Choose a boon for the next arena', 800, 427, 26, GOLD, 'JostBold');
-        for (let [i, item] of relicsFor(r.level).entries()) {
+        this.text(r.expedition && r.boss ? 'Choose a permanent upgrade for this run' : r.level < 2 ? 'Choose a relic for the rest of your run' : 'Choose a boon for the next arena', 800, 427, 26, GOLD, 'JostBold');
+        for (let [i, item] of (r.offers?.() ?? relicsFor(r.level)).entries()) {
           const x = 800 + (i - 1) * 342,
             y = 560;
           const hot = this.area('relic' + i, x - 159, y - 92, 318, 184);
@@ -134,12 +138,12 @@ export class Screens extends Interface {
           lines.push(row);
           lines.forEach((line, j) => this.text(line, x, y + 27 + 25 * j, 19.5, IVORY));
         }
-        this.text(this.ranked ? this.submissionMessage : '+2 health between arenas   ·   Next up, ' + STAGES[r.level + 1].name, 800, 691, 20, DIM);
+        this.text(this.ranked ? this.submissionMessage : this.race ? 'Race complete · Continue in Expedition or return home' : '+2 health between arenas   ·   Next up, ' + STAGES[r.level + 1].name, 800, 691, 20, DIM);
         this.action('next', this.upload === 'error' ? 'Retry save' : this.upload === 'waiting' ? 'Saving' : 'Continue', 800, 774, 358, 'play', true, 'Enter');
       } else {
         this.glow(800, 504, 160, lost ? '#ff7665' : GOLD, .25);
         this.sprite(lost ? 11 : 10, 800, 507, 147);
-        this.text(this.ranked ? 'Best streak   ' + r.bestChain + '     ·     ' + this.submissionMessage : 'Practice   ·   Best streak   ' + r.bestChain, 800, 637, 22, GOLD);
+        this.text(this.ranked ? 'Best streak   ' + r.bestChain + '     ·     ' + this.submissionMessage : (r.endless ? 'Endless · Round ' + r.round : this.race?.period || 'Practice') + '   ·   Best streak   ' + r.bestChain, 800, 637, 22, GOLD);
         this.action(this.ranked ? 'ranked' : lost ? 'retry' : 'start', this.ranked ? this.upload === 'error' ? 'Retry save' : this.upload === 'waiting' ? 'Saving' : 'New run' : lost ? 'Retry level' : 'Play again', 800, 717, 365, 'retry', true, 'Enter');
         this.link('board', 'Leaderboard', 800, 800, 'trophy', 20);
       }

@@ -1,3 +1,6 @@
+import { Expedition, schools } from '../engine/expedition.js';
+import { journal, record } from './records.js';
+import { advanceCast, drawCast } from './animations/cinematic.js';
 import { Screens } from './screens.js';
 import { Orchestra } from './audio.js';
 import { Run } from '../engine/simulation.js';
@@ -9,7 +12,7 @@ import { STAGES } from '../engine/catalog.js';
 const saveKey = 'glyph.league.preferences';
 function preferences() {
   const settings = {
-    mute: false,
+    cinematics: true, mute: false, steady: false, subtle: false,
     music: true,
     sfx: true,
     low: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -20,7 +23,7 @@ function preferences() {
   try {
     const saved = JSON.parse(localStorage.getItem(saveKey));
     if (saved) {
-      for (const name of ['mute', 'music', 'sfx', 'low']) if (typeof saved[name] === 'boolean') settings[name] = saved[name];
+      for (const name of ['mute', 'music', 'sfx', 'low', 'steady', 'subtle', 'cinematics']) if (typeof saved[name] === 'boolean') settings[name] = saved[name];
       if ([0, 1, 2].includes(saved.mode)) settings.mode = saved.mode;
       if ([0, 1, 2].includes(saved.graphics)) settings.graphics = saved.graphics;
     }
@@ -33,6 +36,7 @@ export class Game extends Screens {
       alpha: false
     }), images, opts, new Orchestra(opts));
     this.canvas = canvas;
+    this.book = journal();
     this.regions = [];
     this.screen = 'title';
     this.since = 0;
@@ -72,6 +76,10 @@ export class Game extends Screens {
   }
 
   startArena() {
+    this.race = this.run.race;
+    this.splits = [];
+    const best = this.race && this.book.races[this.race.period];
+    this.ghost = best && best.id === this.race.id ? best : null;
     this.selected = 0;
     this.tick = 0;
     this.remainder = 0;
@@ -83,19 +91,25 @@ export class Game extends Screens {
     this.sound.cue('enter');
   }
 
-  practice(level = 0, mode = this.opts.mode) {
+  practice(level = 0, mode = this.opts.mode, variant = 'Classic', school = 0, race = null) {
     this.ranked = false;
     this.demoted = false;
     this.ticket = null;
     this.resetEffects();
-    this.opts.mode = mode;
+    if (!race) this.opts.mode = mode;
     this.save();
-    this.run = new Run(mode, Math.floor(Math.random() * 4294967296), (e, v) => this.onEvent(e, v), level);
+    const seed = race?.seed ?? Math.floor(Math.random() * 4294967296);
+    const events = (e,v) => this.onEvent(e,v);
+    this.run = variant === 'Classic' ? new Run(mode, seed, events, level) :
+      new Expedition(mode, seed, events, level, school, variant === 'Endless');
+    this.run.race = race;
+    this.run.schoolName = schools[school][0];
     this.startArena();
   }
 
   // A friend duel round begins: same seed and stage for both, started together after a countdown.
   startDuel(duel) {
+    this.race = this.ghost = null;
     this.duel = duel;
     this.ranked = false;
     this.ticket = null;
@@ -212,9 +226,19 @@ export class Game extends Screens {
   }
 
   act(key) {
-    if (this.screen !== 'play' || !ACCEPTED.test(key)) return;
+    if (this.screen !== 'play' || this.run.pendingRound || !ACCEPTED.test(key)) return;
     if (this.ranked) this.log.push([this.tick, key]);
     if (this.duel) this.duel.outbox.push([this.tick, key]);
+    // Typing through a solo cut-in returns control immediately. The same
+    // keystroke still reaches the simulation and the picture fades out.
+    const clip = this.cinema;
+    // The keys that finished the boss must not skip its finale.
+    if (clip && !clip.compact && clip.exit == null && !(clip.outcome === 'defeat' && clip.age < 1.2)) {
+      clip.exit = 0;
+      if (clip.boss) {
+        if (clip.outcome==='hit' && clip.age<clip.duration*.64) this.sound.cue('hurt');
+      } else if (!clip.released) this.sound.cue('skill',clip.id);
+    }
     input(this.run, key);
     if (key === ' ' || key === '<') {
       if (this.toast?.hint) this.toast = null;
@@ -232,12 +256,14 @@ export class Game extends Screens {
       case 'start':
         return this.practice();
       case 'retry':
+        if (this.race) return this.practice(this.race.level, 1, 'Expedition', this.race.school, this.race);
         this.resetEffects();
         this.run.retry();
         return this.startArena();
       case 'next':
         if (this.ranked) return this.playRanked(true);
         this.resetEffects();
+        this.run.race = null;
         this.run.advance(this.selected);
         return this.startArena();
       case 'home':
@@ -279,6 +305,9 @@ export class Game extends Screens {
       case 'mute':
       case 'sfx':
       case 'music':
+      case 'cinematics':
+      case 'steady':
+      case 'subtle':
       case 'low':
         this.opts[id] = !this.opts[id];
         this.save();
@@ -286,7 +315,8 @@ export class Game extends Screens {
         break;
       case 'graphics':
         this.opts.graphics = (this.opts.graphics + 1) % 3;
-        this.detail = [this.detail, 2, 0][this.opts.graphics];
+        this.detail = [1, 2, 0][this.opts.graphics];
+        this.view.resize();
         this.save();
         this.view.options();
         // The dialog was redrawn; keep keyboard focus on the setting just changed.
@@ -410,20 +440,36 @@ export class Game extends Screens {
       this.clock += dt * .35;
       if (this.since >= this.introTime) this.change('play');
     } else if (this.screen === 'play') {
+      dt = advanceCast(this,dt);
+      if (this.cinema && !this.cinema.compact && !dt) {
+        this.sound.update(this.screen, run.level, run.king && !run.fallen);
+        return;
+      }
       this.remainder += dt * HZ;
       while (this.remainder >= 1 && run.state === 'active') {
+        if (run.pendingRound) this.resetEffects();
         run.update(1 / HZ);
         this.tick++;
+        if (this.race && this.tick % HZ === 0) this.splits.push(run.score);
         this.remainder--;
+        // Don't advance through a slow frame behind a new solo scene.
+        if (this.cinema?.boss && !this.cinema.compact && !this.cinema.age && this.cinema.exit==null) {
+          this.remainder%=1;
+          dt=1/HZ;
+          break;
+        }
       }
       this.updateFx(dt);
       this.duel?.step(dt);
-      if (run.state !== 'active') {
-        this.change('outro');
+      if (run.state !== 'active' && (!this.cinema || this.cinema.compact)) {
+        record(this);
+        this.cinema = null;
+        this.change(this.finale ? 'result' : 'outro');
+        this.finale = false;
         if (this.ranked) this.submit();
       }
     } else if (this.screen === 'outro') {
-      this.updateFx(dt);
+      this.updateFx(run.boss && run.fallen && !this.opts.low && this.since < .65 ? dt * .48 : dt);
       this.duel?.step(dt);
       if (this.since >= (this.opts.low ? .36 : 1.27)) this.change(this.duel ? 'duelresult' : 'result');
     }
@@ -446,10 +492,16 @@ export class Game extends Screens {
       case 'intro':
         this.drawIntro();
         break;
-      case 'play':
-        this.drawStage();
-        this.drawHUD();
+      case 'play': {
+        const clip = this.cinema;
+        const t = clip && clip.age / clip.duration;
+        if (!clip || clip.compact || t < .115 || t > .81 || clip.exit != null) {
+          this.drawStage();
+          this.drawHUD();
+        }
+        if (clip && !clip.compact) drawCast(this);
         break;
+      }
       case 'pause':
         this.drawPause();
         break;

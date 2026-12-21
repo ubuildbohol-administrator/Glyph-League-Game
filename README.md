@@ -2,7 +2,29 @@
 
 [Play the public game](https://glyph-arcane-league.chummycookie8.chatgpt.site) · [Today's standings](https://glyph-arcane-league.chummycookie8.chatgpt.site/?board=0&period=today)
 
-A word appears over each monster. Type its last letter and your mage attacks immediately. Break a guardian's charge by landing a hit before its ring fills. Defeat the guardian and stay alive for 60 seconds to advance.
+A word appears over each monster. Type the whole word and your mage attacks on the last letter. Interrupt a guardian by landing a hit before its ring fills. Classic and ranked arenas spawn enemies for 90 seconds. Clear all survivors to advance. Every third arena is a timed boss fight.
+
+## 3D skill scenes
+
+Use keys 1–5 or type chain, frost, gale, ward or nova. Successful casts pull the camera into a starfield. Solo combat waits during the close-up. Keep typing to skip ahead without losing input. Ranked, duels and timed races show a small live view and keep their clocks running. Turn off **3D skill scenes** or enable **Reduced motion** in Settings to keep only the regular spell effects.
+
+**Frostbite** encases the approaching enemies in ice for three seconds (five with Moonstone). **Nova** consumes ten charge to destroy every enemy present at cast time, including guardians, colossi, buried monsters and shielded enemies. Splitters leave no shards. Timed waves can still spawn new enemies.
+
+## Boss attacks
+
+Watch the marked landing zone. A slam opens a fault and starts the next cast. Finish the guardian's word before the front reaches the mage. Ordinary guardians keep their word through a jump. Colossi reveal a new dodge word on landing. Frost stops the jump and Ward blocks both damage and the signature penalty. Open **Spellbook → Enemies** for all ten skills.
+
+Each guardian has an entrance and a signature attack scene. The camera follows jumps during play so you can still see the interrupt word. In solo play, typing skips a scene and counts the first key. Ranked, race and duel matches use a small inset while the clock keeps running. Turn off cinematics or enable reduced motion in Settings to skip the scenes.
+
+Graphics starts on Auto. For slower devices, select **Settings → Graphics → Smooth** to keep the 3D bosses while reducing background updates, particles and minion rendering. Disable shake separately if desired.
+
+## Practice and local progression
+
+- **Expedition** has 60-second waves. Pick a school, watch for an elite at 25 seconds, catch the bonus mimic at 35, then face the guardian at 45. The final five seconds speed up. Stormglass boosts Fire and Lightning, and Hourglass extends Ice.
+- **Endless** cycles through the arenas with faster waves and two health restored between rounds. Retry starts a new run.
+- **Daily and Weekly** are seeded, single-arena races against your best local score at each second. Continuing after a clear starts ordinary Expedition play. Resets use UTC.
+- **Mage journal** stores your last 20 results, arena badges and cosmetic choices in this browser. Chains of 5, 15 and 30 unlock new colors.
+- **Settings** includes reduced motion, camera shake and lighter effects. Deploy the client and server together for protocol 11.
 
 ## Play with friends on the public board
 

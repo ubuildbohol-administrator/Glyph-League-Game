@@ -40,10 +40,7 @@ const GLYPHS = {
   tick: 'M-11 0L-3 8L12-9'
 };
 const ICONS = {};
-// Text is costly on a canvas: measuring and setting the font every frame. Widths are remembered, and spaced text
-// (labels, captions, enemy words) is drawn once into a small bitmap and reused while it stays the same.
-const WIDTHS = new Map(),
-  RUNS = new Map();
+const WIDTHS = new Map();
 const remember = (map, key, make, limit) => {
   let v = map.get(key);
   if (v === undefined) {
@@ -206,33 +203,19 @@ export class Painter {
     }
     const total = this.width(str, size, font, spacing);
     if (align !== 'left') x -= total * (align === 'right' ? 1 : .5);
-    const m = c.getTransform(),
-      zoom = Math.max(.5, Math.round(Math.hypot(m.a, m.b) * 4) / 4);
-    if (!document.fonts.check(size + 'px ' + font)) {
+    // Draw on the visible canvas. Losing an offscreen bitmap must never hide a target.
+    if ('letterSpacing' in c) {
+      c.save();
+      c.letterSpacing = spacing + 'px';
+      c.fontKerning = 'none';
+      c.fillText(str, x, y);
+      c.restore();
+    } else {
       for (const ch of str) {
         c.fillText(ch, x, y);
         x += c.measureText(ch).width + spacing;
       }
-      return;
     }
-    // Drawn at the canvas's own scale (rounded) so the cached bitmap stays crisp.
-    const pad = size * .4,
-      run = remember(RUNS, [size, font, spacing, col, zoom, str].join('|'), () => {
-        const g = document.createElement('canvas').getContext('2d');
-        g.canvas.width = Math.ceil((total + pad * 2) * zoom);
-        g.canvas.height = Math.ceil(size * 1.8 * zoom);
-        g.scale(zoom, zoom);
-        g.font = size + 'px ' + font;
-        g.fillStyle = col;
-        g.textBaseline = 'middle';
-        let px = pad;
-        for (const ch of str) {
-          g.fillText(ch, px, size * .9);
-          px += g.measureText(ch).width + spacing;
-        }
-        return g.canvas;
-      }, 600);
-    c.drawImage(run, x - pad, y - size * .9, run.width / zoom, run.height / zoom);
   }
 
   caps(str, x, y, size = 16, col = GOLD, spacing = 3, align = 'center') {
@@ -275,9 +258,9 @@ export class Painter {
     return s;
   }
 
-  whiteSprite(index, x, y, width, flip = false, angle = 0, k = 1) {
+  whiteSprite(index, x, y, width, flip = false, angle = 0, k = 1, color = '#fff') {
     if (k <= 0) return;
-    const s = this.silhouette(index, '#fff'),
+    const s = this.silhouette(index, color),
       [, , w, h] = ATLAS[index];
     const height = width * h / w;
     this.group(x, y, angle, flip ? -1 : 1, 1);

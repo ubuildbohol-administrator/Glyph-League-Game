@@ -108,6 +108,7 @@ export class Duel {
     canvas.height = 450;
     const foe = new g.constructor(canvas, g.images, { ...g.opts, mute: true, music: false, sfx: false });
     foe.passive = true;
+    foe.detail = 0;
     foe.run = new Run(1, this.room.seed, (e, v) => foe.onEvent(e, v), this.room.stage);
     foe.tick = 0;
     foe.screen = 'play';
@@ -173,7 +174,12 @@ export function drawDuel(g) {
   g.box(VIEW.x + 2, VIEW.y, 1600 * VIEW.s - 4, 900 * VIEW.s, null, MINT + '70', 6, 1.5);
   // Their arena, redrawn from their keystrokes.
   if (foe) {
-    foe.render();
+    // The remote feed only receives fresh input a few times a second.
+    // Keep simulation exact but cap the small preview at 24 redraws/s.
+    if (foe.paintedAt == null || foe.time-foe.paintedAt >= 1/24) {
+      foe.render();
+      foe.paintedAt = foe.time;
+    }
     c.setTransform(k, 0, 0, ky, 0, 0);
     c.drawImage(foe.canvas, FOE.x, FOE.y, FOE.w, FOE.h);
   }

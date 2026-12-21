@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server/start.js",
-    "test": "node --test tests/league.test.js tests/portable.test.js",
+    "test": "node --test tests/league.test.js tests/portable.test.js tests/expedition.test.js tests/bosses.test.js tests/cinematic.test.js",
     "art": "node illustrations/export.mjs"
   },
   "dependencies": {

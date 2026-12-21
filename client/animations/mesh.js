@@ -160,15 +160,18 @@ export function render(p, parts, o) {
     pitch = o.pitch ?? .34,
     F = o.F ?? 3.2,
     w = o.w;
-  const cam = q => rotX(q, pitch);
-  const at = q => {
-    const v = cam(q),
-      k = F / (F - v[2]);
+  const cam = pitch ? q => rotX(q, pitch) : q => q;
+  const project = v => {
+    const k = F / (F - v[2]);
     return [o.x + v[0] * w * k, o.y - v[1] * w * k];
   };
+  const at = q => project(cam(q));
   const faces = [];
+  const detail = p.detail ?? 2;
   for (const [m, T, sk] of parts) {
     const v = m.v.map(T);
+    const camera = o.shatter ? null : pitch ? v.map(cam) : v;
+    const projected = camera && camera.map(project);
     for (const [fi, f] of m.f.entries()) {
       let pts = f.i.map(k => v[k]);
       if (o.shatter) {
@@ -177,13 +180,19 @@ export function render(p, parts, o) {
         pts = pts.map(q => add(q, add(mul(unit(sub(mid, o.core || [0, .5, 0])), d * .7), [0, -d * d * .9, 0])));
       }
       const tint = sk?.tint[fi];
-      faces.push({ world: pts, c: tint || f.c, art: !!tint, e: f.e, uv: o.skin && sk && f.i.map(k => sk.uv[k]) });
+      const screen = projected ? f.i.map(k => projected[k]) : pts.map(at);
+      let area = 0;
+      for (let i=0, j=screen.length-1; i<screen.length; j=i++) {
+        area += screen[j][0]*screen[i][1]-screen[i][0]*screen[j][1];
+      }
+      area = Math.abs(area)*.5;
+      if (area < (detail > 1 ? .65 : 1)) continue;
+      faces.push({ area, screen, view: !pitch ? pts : camera ? f.i.map(k => camera[k]) : pts.map(cam), world: pts, c: tint || f.c, art: !!tint, e: f.e, uv: detail && o.skin && sk && f.i.map(k => sk.uv[k]) });
     }
   }
   c.save();
   if (o.alpha != null) c.globalAlpha *= o.alpha;
   // Cast shadow: every face flattened onto the floor and pushed away from the key light.
-  const detail = p.detail ?? 2;
   if (o.shadow && !p.opts.low && !detail) {
     // Fast mode: one soft oval under the feet instead of every face projected onto the floor.
     c.save();
@@ -207,7 +216,7 @@ export function render(p, parts, o) {
     c.restore();
   }
   for (const f of faces) {
-    const v = f.world.map(cam);
+    const v = f.view;
     let n = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));
     if (!n[0] && !n[1] && !n[2] && v[3]) n = unit(cross(sub(v[2], v[1]), sub(v[3], v[1])));
     // Two-sided lighting: light whichever side faces the viewer.
@@ -235,7 +244,7 @@ export function render(p, parts, o) {
     if (o.char) col = col.map((v, i) => v + (CHAR[i] - v) * o.char);
     if (o.flash) col = col.map(v => v + (255 - v) * o.flash);
     c.fillStyle = c.strokeStyle = 'rgb(' + col.map(v => Math.round(clamp(v, 0, 255))).join(',') + ')';
-    const s = f.world.map(at);
+    const s = f.screen;
     c.beginPath();
     c.moveTo(s[0][0], s[0][1]);
     for (let k = 1; k < s.length; k++) c.lineTo(s[k][0], s[k][1]);
@@ -244,7 +253,7 @@ export function render(p, parts, o) {
     // The outline hides hairline seams between faces; at lower detail it is the first thing to go.
     if (detail > 1) c.stroke();
     // The painted texture only where a face is big enough on screen to show it; the art colour covers the rest.
-    if (f.uv && Math.abs(s.reduce((A, q, k) => A + q[0] * s[(k + 1) % s.length][1] - s[(k + 1) % s.length][0] * q[1], 0)) / 2 > (o.texel ?? 40) * (detail > 1 ? 1 : detail ? 5 : 1e9)) {
+    if (f.uv && f.area > (o.texel ?? 40) * (detail > 1 ? 1 : 5)) {
       // A skinned face: the painting over the flat colour, then the same light, glow and flashes laid on top.
       for (let k = 1; k < s.length - 1; k++) paint(c, o.skin, [s[0], s[k], s[k + 1]], [f.uv[0], f.uv[k], f.uv[k + 1]]);
       const veil = [['4,2,10', clamp(.6 * (1 - lit) + (1 - fog) * .7 - spec, 0, .85)], [hot.join(), g * .8], [CHAR.join(), o.char || 0], ['255,255,255', o.flash || 0]];

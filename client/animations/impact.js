@@ -1,7 +1,9 @@
 // Wand projectiles, hit reactions, blood, debris and falling bodies.
 // Drawing only: nothing here touches the seeded simulation, so ranked replays are unchanged.
 import { sin, cos, clamp, ease, PI, CX, CY } from '../../engine/math.js';
-import { WHITE, IVORY, MINT } from '../paint.js';
+import { styles } from '../records.js';
+import { crackle } from './spells.js';
+import { WHITE, IVORY } from '../paint.js';
 import { furrow, wormCorpse } from './burrow.js';
 import { drawDissolve } from './dissolve.js';
 import { drawMonster } from './monsters.js';
@@ -49,6 +51,7 @@ export function launch(p, u, x, y) {
     age: 0,
     dur: clamp(dist / 2600, .09, .2),
     arc: dist * .05,
+    tint: styles[p.book?.spell || 0][1],
     trail: [],
     events: []
   };
@@ -176,7 +179,7 @@ export function step(p, dt) {
     s.age += dt;
     const k = clamp(s.age / s.dur),
       tx = s.u.x,
-      ty = s.u.y - 7;
+      ty = s.u.y - (p.opts.low ? 0 : s.u.lift || 0) - 7;
     s.x = s.x0 + (tx - s.x0) * k;
     s.y = s.y0 + (ty - s.y0) * k - sin(PI * k) * s.arc;
     s.trail.unshift([s.x, s.y]);
@@ -275,6 +278,10 @@ export function step(p, dt) {
       if (Math.abs(u.fxp) < .05 && Math.abs(u.fxv) < 1) u.fxp = u.fxv = 0;
     }
     if (u.fxFlash) u.fxFlash = Math.max(0, u.fxFlash - dt);
+    if (frozen) u.fxFrozenAt ??= p.clock;
+    else if (u.fxFrozenAt != null) u.fxFrozenAt=null;
+    if (u.fxGale) u.fxGale=Math.max(0,u.fxGale-dt);
+    if (u.fxWard) u.fxWard=Math.max(0,u.fxWard-dt);
     if (u.fxShock) u.fxShock = Math.max(0, u.fxShock - dt);
     if (wound(u) < .5 || !u.live || frozen) continue;
     u.drip = (u.drip ?? rand(0, .3)) - dt;
@@ -340,11 +347,17 @@ export function drawAirborne(p) {
     if (s.hidden) continue;
     s.trail.forEach(([x, y], i) => {
       const k = 1 - i / s.trail.length;
-      p.glow(x, y, 26 * k + 6, MINT, .55 * k);
+      p.glow(x, y, 26 * k + 6, s.tint, .55 * k);
     });
-    p.glow(s.x, s.y, 46, MINT, .9);
+    p.glow(s.x, s.y, 46, s.tint, .9);
     p.glow(s.x, s.y, 18, WHITE, 1);
     p.star(s.x, s.y, 15, IVORY, s.age * 20);
+    if (p.book?.spell && !p.opts.subtle) {
+      for (let i=0; i<=p.book.spell; i++) {
+        const a = i*2*Math.PI/(1+p.book.spell) + s.age*22;
+        p.diamond(s.x+cos(a)*19,s.y+sin(a)*19,3,6,s.tint);
+      }
+    }
   }
   c.restore();
 }
@@ -361,5 +374,10 @@ export function drawCorpse(p, b) {
   p.alpha(k);
   p.oval(b.x, b.y + w * .4, w * .42, w * .1, '#0008198c');
   drawMonster(p, u, b.x, b.y - b.z, w, { roll: b.angle, shadow: !b.landed, flash: clamp((u.fxFlash || 0) / .2) });
+  if (u.fxShock && !p.opts.low) {
+    p.group(b.x,b.y-b.z);
+    crackle(p,w,clamp(u.fxShock/.45));
+    p.end();
+  }
   p.c.restore();
 }

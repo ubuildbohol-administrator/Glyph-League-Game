@@ -2,7 +2,7 @@
 const STAGES = [
   ['Moonlit Shrine', 'I', 0, '#79f5ec', 'Banish the Crystal Titan before the bell.'],
   ['Ember Citadel', 'II', 1, '#ffad5c', 'Interrupt the Ash Knight before he unleashes his flames.'],
-  ['Astral Eclipse', 'III', 2, '#cca8ff', 'Break the Eclipse King’s curse in sixty seconds.'],
+  ['Astral Eclipse', 'III', 2, '#cca8ff', 'Break the Eclipse King’s curse by dodging its attacks.'],
   ['Drowned Sanctum', 'IV', 0, '#5fb8ff', 'The Abyssal Titan rises from black water.'],
   ['Ashen Foundry', 'V', 1, '#ff6a3d', 'The Cinder Warlord forges a burning horde.'],
   ['Void Observatory', 'VI', 2, '#9d7bff', 'The Starless King swallows the light.'],
@@ -38,7 +38,7 @@ const SKILLS = [{
   desc: 'Strike up to three foes, nearest first.'
 }, {
   word: 'frost',
-  title: 'Deep Freeze',
+  title: 'Frostbite',
   color: '#a8beff',
   cd: 20,
   desc: 'Stop every enemy for 3 seconds.'
@@ -57,11 +57,11 @@ const SKILLS = [{
   desc: 'Reflect incoming enemies for 6 seconds.'
 }, {
   word: 'nova',
-  title: 'Shockwave',
+  title: 'Nova · Worldfall',
   color: '#ffa381',
   cd: 24,
   charge: 10,
-  desc: 'Hit every foe and repel survivors.'
+  desc: 'Destroy every living foe, including bosses and buried enemies.'
 }];
 const TYPES = {
   basic: {

@@ -1,10 +1,13 @@
 import { sin, cos, clamp, ease, PI, TAU, CX, CY, rng } from '../../engine/math.js';
-import { SKILLS, ATTACKS } from '../../engine/catalog.js';
+import { SKILLS } from '../../engine/catalog.js';
 import { GOLD, MINT, IVORY, RED, WHITE, Painter } from '../paint.js';
 import { dissolver, bars } from './dissolve.js';
 import { away, launch, spill, corpse, fall, step, drawStains, drawAirborne, stain, puff, sounding } from './impact.js';
 import { lightning, freeze, gale, nova, ripple, stepSpells, drawSpellsFloor, drawSpellsAir, groundDistance, NOVA_SPEED } from './spells.js';
 import { erupt } from './burrow.js';
+import { beginBossScene } from './boss-scene.js';
+import { beginCast } from './cinematic.js';
+import { impactFloor } from './quake.js';
 import { flare } from './lighting.js';
 
 /* Combat events fan out into audio, transient lights and simulated debris.
@@ -22,10 +25,15 @@ export class BattleFX extends Painter {
   }
 
   resetEffects() {
+    this.cinema = null;
+    this.finale = false;
+    this.reaction = null;
+    this.landing = null;
     this.particles = [];
     this.effects = [];
     this.strikes = [];
     this.shots = [];
+    this.strays = [];
     this.gore = [];
     this.stains = [];
     this.corpses = [];
@@ -42,6 +50,7 @@ export class BattleFX extends Painter {
     this.lastTarget = null;
     this.toast = null;
     this.shake = 0;
+    this.pulseIn = 0;
     this.flash = 0;
     this.hurt = 0;
     this.error = 0;
@@ -76,6 +85,8 @@ export class BattleFX extends Painter {
   }
 
   burst(x, y, col, count = 30, energy = 1) {
+    if (this.detail === 0) count = Math.ceil(count * .5);
+    if (this.opts.subtle) count = Math.ceil(count * .42);
     if (this.opts.low) count = Math.ceil(count * .33);
     for (let k = 0; k < count; k++) {
       const a = Math.random() * TAU,
@@ -97,7 +108,8 @@ export class BattleFX extends Painter {
         type: k % 4
       });
     }
-    if (this.particles.length > 630) this.particles.splice(0, this.particles.length - 630);
+    const limit = [160,350,630][this.detail ?? 2];
+    if (this.particles.length > limit) this.particles.splice(0, this.particles.length - limit);
   }
 
   stain(x, y, r, col, grow) {
@@ -140,7 +152,7 @@ export class BattleFX extends Painter {
         s.cue('erupt');
         break;
       case 'boss':
-        this.announce = {
+        if(!beginBossScene(this,data,'enter')) this.announce = {
           msg: data.name,
           life: 2.3,
           color: data.color
@@ -149,14 +161,34 @@ export class BattleFX extends Painter {
         this.burst(data.x, data.y, data.color, 45);
         s.cue('boss');
         break;
+      case 'leap':
+        s.cue('leap');
+        this.burst(data.x, data.y+60, data.signature.color, 12, .68);
+        break;
+      case 'slam': {
+        this.landing={u:data,age:0};
+        const x = data.x, y = data.y + (data.anchored ? 155 : data.size*.37);
+        const color = data.signature.color;
+        this.shake = Math.max(this.shake,this.opts.subtle ? 3 : 11);
+        this.emit('fault',x,y,color,this.opts.low ? .45 : 1.25);
+        this.burst(x,y,color,32,1.1);
+        if (!this.opts.low && !this.opts.subtle) {
+          for (let i=0;i<8;i++) this.puff(x,y,cos(i*TAU/8)*170,sin(i*TAU/8)*74,24,'#968678');
+        }
+        this.announce = null;
+        if (!data.anchored) this.say(data.signature.name+'  ·  Type '+data.word+' to interrupt', color,1.7);
+        s.cue('slam',r.level);
+        break;
+      }
       case 'windup':
         // A fresh attack: nothing thrown yet, and meteors fall on new spots.
         Object.assign(data, { thrown: 0, landed: 0, seed: Math.random() * 6.28 });
         this.shake = Math.max(this.shake, 3);
-        this.say(ATTACKS.find(a => a.kind === data.attack).name + '!  Type  ' + data.word.toUpperCase() + '  to dodge', RED, 1.6);
+        this.say(data.signature.name + '  ·  Type  ' + data.word.toUpperCase() + '  to dodge', RED, 1.6);
         s.cue('boss');
         break;
       case 'dodge':
+        this.react(data,'dodge');
         // The mage turns the attack aside and the demon reels from the counterspell.
         this.deflect?.(data);
         data.stagger = 1;
@@ -167,6 +199,15 @@ export class BattleFX extends Painter {
         this.burst(data.x, data.y + 40, MINT, 40, 1.2);
         s.cue('hover');
         break;
+      case 'awaken':
+      case 'finalPhase':
+        this.say(type === 'awaken' ? 'Phase II · Gathering fury' : 'Final phase · Break the curse', GOLD);
+        this.emit('wave', data.x, data.y, GOLD, .88, {radius: 490, skill: 4});
+        s.cue('boss');
+        break;
+      case 'notice':
+        this.say(data, GOLD);
+        break;
       case 'enrage':
         data.roar = 1;
         this.shake = 12;
@@ -175,8 +216,10 @@ export class BattleFX extends Painter {
         s.cue('thunder');
         s.cue('erupt');
         break;
-      case 'smite':
-        this.zap(data.u.x, data.u.y, CX, CY, '#ff6842');
+      case 'smite': {
+        const delayed=beginBossScene(this,data.u,'hit',data.lost);
+        this.react(data.u,'hit',data.lost);
+        this.zap(data.u.x, data.u.y, CX, CY, data.u.signature.color);
         this.shake = 6 + data.lost * 4;
         this.hurt = .3 + data.lost * .15;
         this.emit('score', CX, CY - 80, RED, .9, {
@@ -190,12 +233,12 @@ export class BattleFX extends Painter {
           this.shake = 14 + data.lost * 4;
           if (data.u.attack !== 'volley') this.emit('ring', CX, CY, '#ff6a14', .6, { radius: 320 });
           this.burst(CX, CY, '#ff6a14', 70, 1.4);
-          s.cue('erupt');
-          this.say('Type the attack word before it lands to dodge', RED, 1.6);
-        } else this.say('Hit the guardian to interrupt its attack', RED, 1.4);
-        s.cue('thunder');
-        s.cue('hurt');
+          if(!delayed) s.cue('erupt');
+        }
+        this.say(data.u.signature.description, data.u.signature.color, 1.65);
+        if(!delayed) { s.cue('thunder'); s.cue('hurt'); }
         break;
+      }
       case 'miss':
         if (!this.announce && (!this.toast || this.toast.hint)) {
           this.say(data ? 'Next letter  ' + data.word[r.input.length].toUpperCase() + '    ·    Space to switch' : 'Start with a word on screen', RED, 1.3);
@@ -212,7 +255,9 @@ export class BattleFX extends Painter {
           if (data.target.x != null) this.face = data.target.x > CX;
           const x = CX + (this.face ? 1 : -1) * 45;
           this.burst(x, CY - 74, MINT, 3, .22);
-          s.cue('key', data.at);
+          s.cue('key', data.at + Math.min(4, Math.floor(r.streak / 5)));
+          if (!this.opts.subtle && !this.opts.low && data.target.x != null)
+            this.emit('rune', data.target.x, data.target.y, MINT, .23);
           break;
         }
       case 'cast':
@@ -223,7 +268,7 @@ export class BattleFX extends Painter {
           this.heroCol = MINT;
           const x = CX + (this.face ? 1 : -1) * 71;
           // The bolt flies to the target; its hit and kill effects wait for it to land.
-          launch(this, data.u, x, CY - 57);
+          launch(this, data.u, x, CY - 57).perfect = data.clean;
           this.lastTarget = data.u;
           this.burst(x, CY - 57, MINT, 8, .4);
           this.emit('ring', CX, CY + 21, MINT, .52, {
@@ -255,12 +300,25 @@ export class BattleFX extends Painter {
         }
       case 'break':
         {
+          if (data.guardian) {
+            this.emit('ring', data.x, data.y, MINT, .55, {radius: 205});
+            this.burst(data.x, data.y, '#b9fbff', 30, .95);
+            s.cue('shatter');
+          }
           const shot = this.shots.find(f => f.u === data);
           if (shot) shot.events.push(['break', data]);else this.impact(data);
           break;
         }
       case 'kill':
         {
+          // Enemies consumed by the singularity must not reappear as intact bodies.
+          if (this.cinema?.id === 4 && this.cinema.age === 0) {
+            this.emit('soul',data.u.x,data.u.y,GOLD,.75);
+            this.emit('score',data.u.x,data.u.y-30,GOLD,.95,{num:'+'+data.pts});
+            break;
+          }
+          // The last word on a guardian is the wizard's finishing move. Nova's own scene already shows its end.
+          if (data.u.guardian) beginBossScene(this, data.u, 'defeat');
           const shot = this.shots.find(f => f.u === data.u),
             body = corpse(data.u, !!shot);
           if (data.u.anchored) body.life = 2.4;
@@ -275,6 +333,8 @@ export class BattleFX extends Painter {
             pts
           } = data;
           const big = u.guardian;
+          if (!this.opts.low && !this.opts.subtle && pts)
+            this.emit('soul', u.x, u.y, big ? GOLD : u.color, .82);
           if (!pts) break; // Thralls crumbling with their colossus.
           if (u.type !== 'burrower') this.emit('echo', u.x, u.y, u.color, .33, {
             sprite: u.sprite,
@@ -306,7 +366,7 @@ export class BattleFX extends Painter {
             radius: 260
           });
           this.say(SKILLS[data].title, col, 1.16);
-          s.cue('skill', data);
+          if (!beginCast(this,data)) s.cue('skill', data);
           // A streak of light across the arena above the mage, kept clear of the mage itself.
           if (this.detail) this.emit('flare', CX, CY - 120, col, .6, { radius: data === 4 ? 700 : 480 });
           if (data === 0) {
@@ -343,10 +403,10 @@ export class BattleFX extends Painter {
             this.flash = .42;
             this.shake = 16;
             this.burst(CX, CY - 20, col, 110, 1.9);
-            // Each foe takes the blast when the ring reaches it, not all at once.
+            // Time the arena echoes to the expanding ring. Nova already resolved the kills.
             for (const u of r.units) if (u.live && !u.burrow) {
               const delay = groundDistance(u.x, u.y) / NOVA_SPEED;
-              this.defer(u, delay);
+              if(this.cinema?.id!==4) this.defer(u, delay);
               this.emit('pillar', u.x, u.y, col, .7 + delay);
             }
           }
@@ -358,6 +418,7 @@ export class BattleFX extends Painter {
         s.cue('miss');
         break;
       case 'hurt':
+        this.react(data.u,'hit',data.lost);
         // Heavier monsters hit harder: more shake, more red, more blood.
         this.shake = 4 + data.lost * 5;
         this.hurt = .25 + data.lost * .18;
@@ -373,12 +434,16 @@ export class BattleFX extends Painter {
         this.emit('ring', CX, CY, GOLD, .45, {
           radius: 173
         });
-        if (r.barrier > 0) ripple(this, data);else s.cue('hover');
+        if (r.barrier > 0) {
+          this.react(data,'block');
+          const delayed=beginBossScene(this,data,'block');
+          ripple(this,data,delayed);
+        } else s.cue('hover');
         break;
       case 'streak':
         {
           this.emit('streak', CX, CY - 116, GOLD, 1.25, {
-            num: data + ' PERFECT'
+            num: data + ' · ' + (data >= 30 ? 'ASCENDANT' : data >= 20 ? 'LEGENDARY' : data >= 15 ? 'MASTER' : data >= 10 ? 'MYSTIC' : 'ARCANE')
           });
           const recent = this.lastTarget;
           if (recent) {
@@ -422,6 +487,7 @@ export class BattleFX extends Painter {
           this.toast = null;
           this.announce = null;
           s.cue(data);
+          if (r?.boss && r.fallen && data !== 'lost') s.cue('finisher');
           break;
         }
     }
@@ -429,6 +495,12 @@ export class BattleFX extends Painter {
 
   // A bolt reached its target: play the hit and kill effects the simulation already decided.
   land(shot) {
+    if (shot.perfect) {
+      const {x, y} = shot.u;
+      this.burst(x, y, GOLD, 13, .66);
+      this.emit('hit', x, y, GOLD, .34);
+      this.sound.cue('perfect');
+    }
     if (shot.shock) {
       shot.u.fxShock = .6;
       this.sound.cue('zap');
@@ -459,7 +531,26 @@ export class BattleFX extends Painter {
     this.onEvent('killed', kill);
   }
 
+  react(u,kind,lost=0) {
+    const d=Math.hypot(CX-u.x,CY-u.y) || 1;
+    this.reaction={kind,dx:(CX-u.x)/d,dy:(CY-u.y)/d,age:0,
+      strength:clamp(.52+lost*.27,.52,1.3),life:kind==='hit' ? .49 : .34};
+  }
+
   updateFx(dt) {
+    if(this.reaction && (this.reaction.age+=dt)>=this.reaction.life) this.reaction=null;
+    if(this.landing && (this.landing.age+=dt)>.58) this.landing=null;
+    if (this.screen === 'play') {
+      if (this.run.hp <= 3 && (this.pulseIn -= dt) <= 0) {
+        this.sound.cue('pulse');
+        this.pulseIn = .95;
+      }
+      for (const u of this.run.units) {
+        const threat = u.guardian ? u.channel > .52 : !u.burrow && u.r < .31;
+        if (threat && !u.warned) this.sound.cue('warning', clamp((u.x-CX)/220,-1,1));
+        u.warned = threat;
+      }
+    }
     this.clock += dt;
     step(this, dt);
     const boss = this.run?.boss;
@@ -534,9 +625,20 @@ export class BattleFX extends Painter {
         } = f,
         t = age / life,
         fade = 1 - t;
-      if (floor !== ['portal', 'ring', 'sigil', 'wave'].includes(kind)) continue;
+      if (floor !== ['portal', 'ring', 'sigil', 'wave', 'fault'].includes(kind)) continue;
       c.save();
-      if (kind === 'pillar') {
+      if (kind === 'fault') {
+        impactFloor(this,f,t);
+      } else if (kind === 'soul' || kind === 'rune') {
+        const soul = kind === 'soul';
+        for (let i = 0; i < (soul ? 5 : 3); i++) {
+          const a = i * 2.4 + t * 4, radius = soul ? 39 * fade : 54 * t;
+          const px = x + (soul ? (CX-x)*t*t : 0) + cos(a)*radius;
+          const py = y + (soul ? (CY-y)*t*t - 115*sin(t*PI) : 0) + sin(a)*radius*.65;
+          this.glow(px, py, 23, col, .7*fade);
+          this.star(px, py, (soul ? 8 : 5)*fade, WHITE, a);
+        }
+      } else if (kind === 'pillar') {
         this.alpha(fade * fade * (this.opts.low ? .35 : 1));
         const w = 12 + 40 * sin(t * PI);
         const beam = this.linear(x - w, 0, x + w, 0, col + '00', col + '77', '#fffde7', col + '88', col + '00');
@@ -601,7 +703,7 @@ export class BattleFX extends Painter {
         this.alpha(clamp(fade * 2.4));
         const yy = y - ease(t) * 57;
         c.shadowColor = '#000919';
-        c.shadowBlur = 7;
+        c.shadowBlur = this.detail ? 5 : 0;
         this.text(f.num, x, yy, kind === 'score' ? 24 : 26, col, 'JostBold', 'center', 1);
       }
       this.end();
@@ -636,7 +738,7 @@ export class BattleFX extends Painter {
   ambient(t, level = -1) {
     const title = level < 0;
     const colors = title ? ['#ffcb75', '#ffce75', '#91feff'] : level === 0 ? ['#ffd887', '#59f8fc', '#96c6ff'] : level === 1 ? ['#ff7635', '#ffc36a', '#ef542f'] : ['#ffd371', '#d796ff', '#90acff'];
-    const count = this.opts.low ? 29 : title ? 142 : 88;
+    const count = this.opts.low ? 22 : title ? 92 : [24,48,80][this.detail ?? 2];
     for (let i = 0; i < count; i++) {
       let [x, y, k, phase] = this.dust[i];
       const speed = (level === 1 ? 2 : 1) * (this.opts.low ? .2 : 1);

@@ -1,3 +1,8 @@
+import { drawCast } from './cinematic.js';
+import { encase } from './frostbite.js';
+import { debris } from './signatures.js';
+import { bossFloor } from './quake.js';
+import { styles, skinHues } from '../records.js';
 import { guardianAura } from './guardians.js';
 import { sin, cos, clamp, ease, PI, TAU, CX, CY } from '../../engine/math.js';
 import { STAGES, WAVES } from '../../engine/catalog.js';
@@ -5,7 +10,7 @@ import { MINT, IVORY, RED, WHITE, GOLD } from '../paint.js';
 import { BattleFX } from './effects.js';
 import { wound, drawCorpse, GAIT, stride } from './impact.js';
 import { drawTunnel, drawWorm, heading } from './burrow.js';
-import { crackle, aegis } from './spells.js';
+import { crackle, aegis, windWake, shieldImpact } from './spells.js';
 import { drawMonster } from './monsters.js';
 import { drawColossus } from './colossus.js';
 import { flame } from './mesh.js';
@@ -16,27 +21,114 @@ import { terrain, telegraph } from './terrain.js';
 const LAUNCH = .4,
   METEORS = 7,
   FALL = .34;
+// Leave room for the boss's horns under the fixed HUD on high jumps.
+// This projection does not alter the simulation or its landing position.
+function flightHeight(u) {
+  if(!u.jump) return 0;
+  const crest=sin(PI*u.jump.progress);
+  const clearance=u.anchored ? 248 : u.size*.91+74;
+  return Math.min(u.lift,Math.max(0,u.y-clearance+22*(1-crest)));
+}
+
 export class Arena extends BattleFX {
+  // Cache slow scenery separately from combat. Smooth keeps the floor still.
+  scenery(stage, t) {
+    const main = this.c, lv = stage.theme;
+    const key = [this.run.level, this.detail, this.opts.low, main.canvas.width].join('/');
+    const floor = this.floorLayer ??= document.createElement('canvas');
+    const period = this.opts.low || !this.detail ? Infinity : this.detail === 1 ? .2 : .1;
+    this.refreshedFloor = key !== this.floorKey || t - this.floorTime >= period || t < this.floorTime;
+    if (this.refreshedFloor) {
+      const width = Math.min(1600, main.canvas.width);
+      if (floor.width !== width) {
+        floor.width = width;
+        floor.height = Math.round(width * 9 / 16);
+      }
+      const c = floor.getContext('2d', {alpha:false});
+      c.setTransform(width/1600, 0, 0, floor.height/900, 0, 0);
+      this.c = c;
+      try {
+        // The background and vignette are static, even when masonry moves.
+        if (key !== this.floorKey) {
+          this.backdrop = Number.isFinite(period) ? document.createElement('canvas') : null;
+          if (this.backdrop) {
+            this.backdrop.width = width;
+            this.backdrop.height = floor.height;
+            this.c = this.backdrop.getContext('2d',{alpha:false});
+            this.c.setTransform(width/1600,0,0,floor.height/900,0,0);
+          }
+          this.c.drawImage(this.images[stage.key], 0, 0, 1600, 900);
+          this.rect(0, 0, 1600, 900, '#07102420');
+          this.vignette(.67);
+          this.c = c;
+        }
+        if (this.backdrop) c.drawImage(this.backdrop,0,0,1600,900);
+        terrain(this, t, lv);
+        godRays(this, t, lv);
+        this.floorKey = key;
+        this.floorTime = t;
+      } finally { this.c = main; }
+    }
+    main.drawImage(floor, 0, 0, 1600, 900);
+  }
+
   drawStage(scale = 1) {
     const c = this.c,
       t = this.clock,
       r = this.run,
       stage = STAGES[r.level],
       lv = stage.theme;
-    const shake = this.opts.low ? 0 : this.shake;
+    const shake = this.opts.low || this.opts.steady ? 0 : this.shake;
     if (!this.opts.low) scale *= 1.006 + .005 * sin(t * .47);
     if (!this.opts.low && this.skillLight > 0) scale *= 1 + .022 * sin(PI * this.skillLight / .65);
     this.group(CX + sin(t * 173) * shake + (this.opts.low ? 0 : sin(t * .52) * 6), CY + cos(t * 143) * shake + (this.opts.low ? 0 : sin(t * .7) * 3), 0, scale * 1.013);
     c.translate(-CX, -CY);
-    c.drawImage(this.images[stage.key], 0, 0, 1600, 900);
-    this.rect(0, 0, 1600, 900, '#07102420');
+    // Live tracking keeps the jump marker and interrupt word on screen.
+    // Zoom about a point between the wizard and the moving guardian.
+    const actor=r.units.find(u=>u.live && u.guardian && u.jump?.progress);
+    const landing=this.landing;
+    if(!this.opts.low && !this.opts.steady && this.opts.cinematics!==false && (actor || landing)) {
+      const u=actor || landing.u;
+      const k=actor ? sin(PI*u.jump.progress) : sin(PI*landing.age/.58)*(1-landing.age/.58);
+      const factor=1+k*(this.opts.subtle ? .023 : actor ? .083 : .107);
+      const x=(CX+u.x)/2, y=(CY+u.y-flightHeight(u))/2;
+      c.translate(x,y+(actor && !this.opts.subtle ? 22*k : 0));
+      c.scale(factor,factor);
+      c.translate(-x,-y);
+    }
+    this.scenery(stage, t);
+    if (this.detail && !this.opts.low && !this.opts.subtle) {
+      // Drifting foreground particles and distant banks of haze move at different speeds.
+      for (let i = 0; i < 4; i++) {
+        this.glow(180 + i*405 + sin(t*.17+i)*110, 630 + 55*cos(t*.21+i), 360, stage.tint, .105, .21);
+      }
+      for (const [x,y,z,a] of this.dust.slice(0, 26)) {
+        const speed = 20 + z*50;
+        if (!lv) {
+          const px = x + 46*sin(t+a), py = (y+t*speed)%960;
+          this.group(px, py, a+t*1.8);
+          this.oval(0,0, 2+4*z, 1.8, '#ffe1edac');
+          this.end();
+          this.glow(px, 750-(py%65), 12, '#7ffaff', .16, .24);
+        } else if (lv === 1) {
+          const px = x + sin(t*2+a)*12, py = 930-((y+t*speed*2)%970);
+          this.line([px,py,px-2,py+8*z], '#ffbc69bd', 2);
+          this.glow(px,py,13,'#ff5614',.56);
+        } else if (z > .68) {
+          const f = (t*.23+a)%1, px = x-480*f, py = y+245*f;
+          this.fade(sin(f*PI)*.65, () => {
+            this.line([px+48,py-24,px,py], '#b4aeff94', 1.6);
+            this.star(px,py,5,WHITE);
+          });
+        }
+      }
+    }
     const lights = lv === 0 ? [[151, 332], [1449, 332], [631, 47], [943, 49], [552, 768], [1030, 774]] : [[163, 341], [1442, 345], [555, 786], [1032, 786], [620, 49], [951, 48]];
     for (let [x, y] of lights) {
       const f = .67 + .06 * sin(11 * t + x) + .08 * cos(4 * t + y);
       this.glow(x, y, 104, '#ff9220', f);
       this.star(x, y, 19 * f, '#fff9b5', .05 * sin(t * 7));
     }
-    this.vignette(.67);
     // From stage IV the arena darkens and a blood-red rim pulses like a heartbeat.
     const dread = clamp((r.level - 2) / 7);
     if (dread) {
@@ -46,11 +138,9 @@ export class Arena extends BattleFX {
       g.addColorStop(1, 'rgba(70,0,10,' + (dread * (.55 + .25 * beat)) + ')');
       this.rect(-20, -20, 1640, 940, g);
     }
-    terrain(this, t, lv);
     if (r.ice > 0) this.rect(0, 0, 1600, 900, '#4069bb35');
-    if (lv === 2) this.glow(1070 + sin(t * .3) * 400, 841, 483, '#7e2bf3', .28);
+    if (lv === 2 && this.detail) this.glow(1070 + sin(t * .3) * 400, 841, 483, '#7e2bf3', .28);
     this.ambient(t, lv);
-    godRays(this, t, lv);
     this.glow(CX, CY + 21, 250, '#29ddef', .34, .51);
     this.fade(.51 + .13 * sin(t * 2), () => this.seal(CX, CY + 22, 120 + sin(t * 2) * 4, .55, t * .18, MINT));
     for (let i = 0; i < Math.min(2, r.level); i++) {
@@ -77,14 +167,15 @@ export class Arena extends BattleFX {
       });
     }
     const active = r.units.filter(u => u.live).sort((a, b) => a.y - b.y);
+    for (const u of active) if (u.guardian) bossFloor(this,u);
     if (r.lock && r.lock.x != null) {
       const u = r.lock,
         dx = u.x - CX,
-        dy = u.y - CY;
+        dy = u.y - (this.opts.low ? 0 : flightHeight(u)) - CY;
       this.fade(.53, () => {
         c.setLineDash([3, 10]);
         c.lineDashOffset = -t * 40;
-        this.line([CX, CY, u.x, u.y], MINT, 2.2);
+        this.line([CX, CY, u.x, CY+dy], MINT, 2.2);
         c.setLineDash([]);
         const f = t * 1.5 % 1;
         this.star(CX + dx * f, CY + dy * f, 7, IVORY);
@@ -93,14 +184,18 @@ export class Arena extends BattleFX {
     // Falling bodies sort with the living so depth stays correct.
     const bodies = [...active, ...this.corpses].sort((a, b) => a.y - b.y),
       draw = b => b.u ? drawCorpse(this, b) : this.enemy(b);
-    for (let b of bodies) if (b.y < CY) draw(b);
+    for (let b of bodies) if (b.y < CY || b.lift > 0) draw(b);
     this.hero();
-    for (let b of bodies) if (b.y >= CY) draw(b);
+    for (let b of bodies) if (b.y >= CY && !b.lift) draw(b);
+    if(landing && !this.opts.low && this.opts.cinematics!==false && this.detail) {
+      const u=landing.u;
+      debris(this,u.x,u.y+(u.anchored?155:u.size*.37),landing.age/.58,u.signature.color,.69);
+    }
     this.drawEffects(false);
     this.eclipse();
     bokeh(this, t, lv);
     if (this.skillLight) this.glow(CX, CY, 580, this.heroCol, this.skillLight * .93);
-    if (this.flash && !this.opts.low) this.fade(this.flash * .48, () => this.rect(-20, -20, 1640, 940, this.heroCol));
+    if (this.flash && !this.opts.low && !this.opts.subtle) this.fade(this.flash * .48, () => this.rect(-20, -20, 1640, 940, this.heroCol));
     if (this.hurt || r.hp <= 3) {
       const k = this.hurt * 1.4 + (r.hp <= 3 ? .24 + .07 * sin(t * 5) : 0);
       const g = c.createRadialGradient(CX, CY, 265, CX, CY, 883);
@@ -108,6 +203,7 @@ export class Arena extends BattleFX {
       g.addColorStop(1, 'rgba(255,21,50,' + clamp(k) + ')');
       this.rect(-10, -10, 1620, 920, g);
     }
+    if (this.cinema?.compact) drawCast(this);
     if (this.screen === 'play' || this.screen === 'pause') this.labels(active.filter(u => !u.burrow && r.visible(u)));
     this.end();
   }
@@ -140,7 +236,7 @@ export class Arena extends BattleFX {
     const k = clamp(boss.channel),
       left = 1 - k,
       kind = boss.attack,
-      fire = boss.enraged ? '#ff3b2a' : '#ff6a14',
+      fire = boss.enraged ? '#ff3b2a' : boss.signature.color,
       gather = Math.min(1, k / LAUNCH),
       f = clamp((k - LAUNCH) / (1 - LAUNCH)),
       [mx, my] = boss.fx3d.mouth;
@@ -162,7 +258,7 @@ export class Arena extends BattleFX {
     } else if (kind === 'tide') {
       // Fire pools at its feet, then two walls of flame roll out across the arena toward the mage.
       this.glow(boss.x, boss.y + 30, 80 + 160 * gather, fire, .55 * (1 - f * .6));
-      for (const lag of [0, .22]) if (f > lag) this.fireWall(boss.x, boss.y, 614 * (f - lag) / (1 - lag * .2), fire, lag ? .6 : 1);
+      for (const lag of [0, .22]) if (f > lag) this.fireWall(boss.x, boss.y, this.tideRadius(boss) * (f - lag) / (1 - lag * .2), fire, lag ? .6 : 1);
     } else {
       // The sky over the arena glows red, every landing spot is marked, and the meteors fall one after another;
       // the last and largest falls on the mage.
@@ -241,12 +337,12 @@ export class Arena extends BattleFX {
   deflect(boss) {
     const kind = boss.last,
       k = boss.lastK ?? 0,
-      fire = boss.enraged ? '#ff3b2a' : '#ff6a14';
+      fire = boss.enraged ? '#ff3b2a' : boss.signature.color;
     boss.last = null;
     if (!kind || !boss.fx3d || k <= LAUNCH) return;
     this.strays ||= [];
     if (kind === 'tide') {
-      this.strays.push({ tide: true, x0: boss.x, y0: boss.y, R: 614 * clamp((k - LAUNCH) / (1 - LAUNCH)), fire, t0: this.clock, d: .7 });
+      this.strays.push({ tide: true, x0: boss.x, y0: boss.y, R: this.tideRadius(boss) * clamp((k - LAUNCH) / (1 - LAUNCH)), fire, t0: this.clock, d: .7 });
       return;
     }
     this.missiles(boss, kind, k).forEach((m, i) => {
@@ -275,14 +371,19 @@ export class Arena extends BattleFX {
     this.glow(x, y, size * (.9 + .1 * sin(this.clock * 40)), '#fff1c4', 1);
   }
 
+  tideRadius(boss) {
+    return Math.hypot(CX-boss.x,(CY-boss.y)/.456);
+  }
+
   // A rolling wall of flame: the near half of a ring of radius R around (x, y). With gap it parts in front of the mage.
   fireWall(x, y, R, fire, k, gap = false) {
-    const n = this.opts.low ? 10 : 20;
-    this.fade(.5 * k, () => this.oval(x, y, R, R * .456, fire, 12, 0, PI));
+    const n = this.opts.low || !this.detail ? 10 : 20;
+    const arc = Math.atan2((CY-y)/.456,CX-x)-PI/2;
+    this.fade(.5 * k, () => this.oval(x, y, R, R * .456, fire, 12, arc, arc+PI));
     for (let j = 0; j < n; j++) {
       const a = PI * (j + .5) / n;
       if (gap && Math.abs(a - PI / 2) < .35) continue;
-      this.fade(k, () => flame(this, x + cos(a) * R, y + sin(a) * R * .456, 26 + 9 * sin(this.clock * 7 + j), this.clock + j, fire));
+      this.fade(k, () => flame(this, x + cos(a+arc) * R, y + sin(a+arc) * R * .456, 26 + 9 * sin(this.clock * 7 + j), this.clock + j, fire));
     }
   }
 
@@ -322,15 +423,68 @@ export class Arena extends BattleFX {
       gy = -19;
       y += 5;
     }
+    const rank = r.streak >= 30 ? 5 : Math.min(4, Math.floor(r.streak/5));
+    const aura = [MINT, '#69ffce', '#74caff', '#ba97ff', GOLD, '#fff6cd'][rank];
+    const phase = this.opts.low ? 0 : t;
+    if (rank) {
+      this.glow(x-d*28,y+8,38,aura,.66);
+      this.glow(x+d*gx,y+gy,60,aura,.87);
+    }
+    if (rank >= 2) this.fade(.55, () => this.seal(CX, CY+20, 145, .47, -phase*.36, aura, 0));
+    if (rank >= 3 && !this.opts.subtle) {
+      for (const side of [-1,1]) {
+        const flick = sin(phase*18)*6;
+        this.line([x+side*42,y+35,x+side*73,y+flick,x+side*57,y-5,x+side*81,y-42], aura, 2);
+        if (rank === 5) for (let i=0; i<7; i++) {
+          const tip = x + side*(152-i*12), h = y-85+i*18+sin(phase*3)*9;
+          this.line([x+side*19,y+8,tip-side*35,h+13,tip,h], '#fff1b684', 7-i*.75);
+          this.star(tip,h,4,aura);
+        }
+      }
+    }
+    if (rank >= 4) this.glow(x,y,176,aura,.47);
+    if (rank === 5) y -= 18+sin(phase*3)*4;
     this.oval(CX, CY + 30, 59, 12, '#020f1b78');
     this.glow(CX, CY + 20, 131, this.healing ? '#71ffbf' : MINT, .47, .46);
-    const col = this.power > 0 ? this.heroCol : MINT;
+    const col = this.power > 0 ? this.heroCol : aura;
     if (r.barrier > 0) this.glow(CX, CY, 151, '#ffb541', .43);
     if (this.casting > .09 && !this.opts.low) this.fade(.24, () => this.sprite(9, x - d * 15, y + 9, w, this.face));
+    const look = this.book;
+    const action=this.reaction;
+    this.c.save();
+    if(action && !this.opts.low) {
+      const f=action.age/action.life, dir=action.dx<0?-1:1;
+      const recoil=sin(PI*Math.sqrt(f))*action.strength;
+      const slip=action.kind==='dodge', block=action.kind==='block';
+      const dx=slip?-action.dy*115:block?action.dx*18:action.dx*46;
+      const dy=slip?action.dx*70:block?action.dy*14:action.dy*31-22;
+      const lean=dir*(slip?-.32:block?-.14:.46);
+      const squash=sin(f*PI*2)*(block ? .04 : .105);
+      this.c.translate(x+dx*recoil,y+dy*recoil);
+      this.c.rotate(lean*recoil);
+      this.c.scale(1+squash,1-squash);
+      this.c.translate(-x,-y);
+      if(slip || block) this.glow(x,y,127,slip?MINT:GOLD,recoil);
+      else this.glow(x,y,134,RED,recoil);
+    }
+    this.c.save();
+    if (look?.skin) this.c.filter = 'hue-rotate(' + skinHues[look.skin] + 'deg)';
     this.fade(r.invuln > 0 && !this.opts.low ? .87 + .13 * cos(t * 32) : 1, () => this.sprite(pose, x, y, w, this.face));
+    this.c.restore();
+    if (look?.familiar) {
+      const fx = x + cos(phase*1.8)*93, fy = y-64+sin(phase*3)*14;
+      const tint = styles[look.familiar][1];
+      this.glow(fx,fy,36,tint,.8);
+      for (const side of [-1,1]) this.oval(fx+side*10,fy-4,8,4+sin(phase*12)*2,tint);
+      this.diamond(fx,fy,6,10,WHITE);
+    }
     const sx = x + d * gx,
       sy = y + gy;
     this.glow(sx, sy, 45 + sin(t * 6) * 7 + (r.input ? 27 : 0), col, .84);
+    if (look?.staff) {
+      this.ring(sx,sy,14,styles[look.staff][1],2);
+      this.diamond(sx,sy,8,16,styles[look.staff][1]);
+    }
     this.star(sx, sy, r.input ? 18 : 10, WHITE, t * .9);
     // The wand tip flares like a light through a lens and throws its light on the floor, brightest as a spell leaves it.
     if (this.detail) {
@@ -342,13 +496,80 @@ export class Arena extends BattleFX {
       let a = t * 2.24 + i * TAU / 5;
       this.star(sx + cos(a) * 21, sy + 9 * sin(a), i % 2 === 0 ? 3 : 2, WHITE, a);
     }
+    this.c.restore();
     if (r.barrier > 0) aegis(this, t, r.barrier);
   }
 
   enemy(u) {
+    if (!this.opts.low && (u.fxWard || u.fxGale || u.fxShock) && !u.jump && !u.burrow) {
+      const side=u.x<CX?-1:1;
+      const wind=u.fxGale ? sin(PI*u.fxGale/.45) : 0;
+      const repel=u.fxWard ? sin(PI*u.fxWard/.32) : 0;
+      const jolt=u.fxShock && !this.opts.subtle ? sin(this.clock*109)*u.fxShock : 0;
+      const mass=u.guardian ? .18 : 1;
+      const lift=mass*u.size*(wind*.39+repel*.18);
+      const x=u.x+6*jolt, y=u.y-lift;
+      if (wind) windWake(this,x,y,u.size,side,wind,this.clock);
+      this.group(x,y,side*mass*(.49*wind+.36*repel)+.105*jolt);
+      this.c.translate(-u.x,-u.y);
+      this.drawCreature(u);
+      this.end();
+      if (repel) shieldImpact(this,x-side*u.size*.4,y,u.size,side,repel);
+      return;
+    }
+    if (this.landing?.u===u && !u.jump && !this.opts.low && u.live) {
+      const t=this.landing.age/.58;
+      const load=sin(t*PI*2)*Math.exp(-t*3.7)*.29;
+      const y=u.y+(u.anchored?155:u.size*.37);
+      this.group(u.x,y,0,1+load*.57,1-load);
+      this.c.translate(-u.x,-y);
+      this.drawCreature(u);
+      this.end();
+      return;
+    }
+    if (!u.jump || this.opts.low || !u.live) return this.drawCreature(u);
+    const c = this.c, k = u.jump.progress;
+    c.save();
+    if(this.opts.cinematics!==false && k>0) {
+      const dx=u.jump.x-u.jump.fromX;
+      this.fade(sin(PI*k),()=>{
+        for(let i=-2;i<=2;i++) {
+          const trail=[];
+          for(let j=0;j<=8;j++) {
+            const a=Math.max(0,k-j*.021), y=u.jump.fromY+a*(u.jump.y-u.jump.fromY);
+            const h=flightHeight(u)*a*(1-a)/Math.max(.001,k*(1-k));
+            trail.push(u.jump.fromX+a*dx,y-h+i*21+sin(i+j*.53)*8);
+          }
+          this.line(trail,u.signature.color+'62',7);
+          this.line(trail,IVORY,1.4);
+        }
+      });
+    }
+    const h=flightHeight(u);
+    c.translate(u.x, u.y-h);
+    c.rotate(Math.sign(u.jump.x-u.jump.fromX)*.11*sin(k*PI));
+    const stretch = k > 0 ? sin(k*PI)*.085 : -.08;
+    const perspective=1-.28*sin(PI*k)*clamp((365-u.y+h)/110);
+    c.scale((1-stretch)*perspective,(1+stretch)*perspective);
+    c.translate(-u.x,-u.y);
+    this.drawCreature(u);
+    c.restore();
+  }
+
+  drawCreature(u) {
     if (u.burrow) return drawTunnel(this, u, this.clock);
     if (u.anchored) {
+      if (u.awakened) {
+        const col = u.finalPhase ? GOLD : '#ff6054';
+        const count = u.finalPhase ? 12 : 6;
+        this.glow(u.x, u.y, 265, col, .38);
+        for (let i = 0; i < count; i++) {
+          const angle = i*TAU/count + (this.opts.low ? 0 : this.clock*.42);
+          this.diamond(u.x+cos(angle)*185, u.y+sin(angle)*111, 6, 13, col);
+        }
+      }
       u.fx3d = drawColossus(this, u);
+      if(this.run.ice>0) encase(this,u.x,u.y+65,u.size,Math.min(1,this.frostAge*3,this.run.ice*2),u.phase);
       return;
     }
     const t = u.walk,
@@ -370,12 +591,12 @@ export class Arena extends BattleFX {
     const c = this.c,
       col = freeze ? '#74e8ff' : u.color;
     const greater = u.guardian;
-    const appear = this.opts.low ? 1 : ease(u.age / (greater ? .67 : .32)),
+    const appear = this.opts.low || u.jump ? 1 : ease(u.age / (greater ? .67 : .32)),
       grow = worm ? 1 : appear;
     // Recoil from the last hit, thrown away from the mage.
     c.save();
     c.translate((u.fxp || 0) * (u.fxdx || 0), (u.fxp || 0) * (u.fxdy || 0) * .6);
-    if (greater) {
+    if (greater && !u.jump) {
       telegraph(this, u, this.clock);
       const a = this.clock * (u.type === 'boss' ? .51 : -.43);
       this.fade((1 - appear) * .8 + .4, () => {
@@ -386,7 +607,7 @@ export class Arena extends BattleFX {
         }
       });
     }
-    this.oval(u.x, u.y + w * .4, w * .42, w * .103, '#0008198c');
+    if (!u.jump) this.oval(u.x, u.y + w * .4, w * .42, w * .103, '#0008198c');
     this.glow(u.x, u.y, w * 1.13, col, focus ? .59 : .36);
     this.glow(u.x, u.y + w * .39, w * .75, col, .43, .28);
     if (focus || u.r < .31) {
@@ -426,7 +647,9 @@ export class Arena extends BattleFX {
       }
     }
     guardianAura(this, u, w);
-    if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear, clamp((u.fxFlash || 0) / .17));else drawMonster(this, u, 0, 0, w, { tilt, flash: clamp((u.fxFlash || 0) / .17), bake: true });
+    const raise=u.jump && !this.opts.low ? sin(PI*u.jump.progress) : 0;
+    if (worm) drawWorm(this, 0, w * .3, w, heading(u), t + u.phase, appear, clamp((u.fxFlash || 0) / .17));
+    else drawMonster(this, u, 0, 0, w, { tilt, raise, shadow:!raise, flash: clamp((u.fxFlash || 0) / .17), bake: true });
     if (hurt) this.glow(0, w * .12, w * .5, '#ff1a2e', .1 + .12 * hurt * (.6 + .4 * sin(this.clock * 6)));
     if (u.fxFlash > 0) {
       this.glow(0, 0, w, WHITE, u.fxFlash * 2.4);
@@ -439,14 +662,7 @@ export class Arena extends BattleFX {
     if (u.type === 'evolver') {
       for (let i = 0; i < 2; i++) this.oval(0, 0, w * .61, w * .24, col, 1.6, t + i * PI, t + i * PI + 2.58, .24);
     }
-    if (freeze) {
-      this.fade(Math.min(1, this.run.ice * 2), () => {
-        const f = w * .57;
-        this.line([0, -f, f * .83, -f * .53, f * .98, f * .39, f * .37, f, -f * .6, f * .82, -f, f * .11, -f * .78, -f * .7], this.linear(-f, -f, f, f, '#fffaffaa', '#64ddff36', '#87f0ffba'), 0, true);
-        this.line([0, -f, f * .83, -f * .53, f * .98, f * .39, f * .37, f, -f * .6, f * .82, -f, f * .11, -f * .78, -f * .7], '#bffaff', 2, false, true);
-        this.icon('frost', f * .62, f * .5, 24, WHITE);
-      });
-    }
+    if (freeze) encase(this,0,-w*.12,w*1.19,Math.min(1,this.frostAge*3,this.run.ice*2),u.phase);
     this.end();
     c.restore();
   }
@@ -459,13 +675,13 @@ export class Arena extends BattleFX {
     // Leave space for transient notices and the boss bar.
     if (units.some(u => u.guardian)) rects.push({
       x: 1189,
-      y: 135,
+      y: 154, hh: 52,
       w: 295
     });
-    if (units.some(u => u.guardian && u.channel > .76) || this.toast || this.announce || r.level === 0 && r.elapsed < 17 || this.error) rects.push({
+    if (units.some(u => u.guardian && u.channel > .52) || this.toast || this.announce || r.level === 0 && r.elapsed < 17 || this.error) rects.push({
       x: CX,
       y: this.announce ? 668 : 681,
-      w: 480
+      w: 640
     });
     if (this.hover.startsWith('skill')) rects.push({
       x: CX,
@@ -477,27 +693,29 @@ export class Arena extends BattleFX {
       const focused = u === r.lock;
       const size = u.guardian ? 31 : focused ? 30 : 27,
         len = this.width(u.word, size, 'JostBold', 1.15),
-        w = Math.max(len + 37, 82);
+        w = Math.max(len + 37, u.role ? 108 : 82);
       let best = Infinity,
         x = u.x,
         y = u.y,
         candidates = [];
-      const top = u.y - u.size * .53 - 32,
-        bt = u.y + u.size * .43 + 27;
+      // Keep a guardian's word by the marked landing site during the leap.
+      const anchor = u.jump || u;
+      const top = anchor.y - u.size * .53 - 32,
+        bt = anchor.y + u.size * .43 + 27;
       for (let bias of [0, 49, -49, 91, -91]) {
-        candidates.push([u.x + bias, top, Math.abs(bias) * .5], [u.x + bias, bt, 35 + Math.abs(bias) * .5]);
+        candidates.push([anchor.x + bias, top, Math.abs(bias) * .5], [anchor.x + bias, bt, 35 + Math.abs(bias) * .5]);
       }
-      for (let s of [-1, 1]) candidates.push([u.x + s * (w * .5 + u.size * .54), u.y - 14, 60], [u.x + s * (w * .5 + u.size * .54), u.y + 36, 65]);
-      for (let i = 1; i < 5; i++) candidates.push([u.x, top - i * 45, 80 + i * 22], [u.x, bt + i * 45, 95 + i * 22]);
-      const overlap = (a, b, x1, y1, hw, hh) => Math.max(0, hw + w / 2 - Math.abs(a - x1)) * Math.max(0, hh + 24 - Math.abs(b - y1));
+      for (let s of [-1, 1]) candidates.push([anchor.x + s * (w * .5 + u.size * .54), anchor.y - 14, 60], [anchor.x + s * (w * .5 + u.size * .54), anchor.y + 36, 65]);
+      for (let i = 1; i < 5; i++) candidates.push([anchor.x, top - i * 45, 80 + i * 22], [anchor.x, bt + i * 45, 95 + i * 22]);
+      const overlap = (a, b, x1, y1, hw, hh) => Math.max(0, hw + w / 2 - Math.abs(a - x1)) * Math.max(0, hh + (u.role ? 37 : 24) - Math.abs(b - (u.role ? 13 : 0) - y1));
       for (let [a, b, cost] of candidates) {
         a = clamp(a, w / 2 + 30, 1570 - w / 2);
-        b = clamp(b, 130, 719);
+        b = clamp(b, u.role ? 161 : 130, 719);
         cost += overlap(a, b, CX, CY - 20, 71, 78) * .6;
         if (Math.abs(a - 800) < 210 && b < 130) cost += 400;
         if (a < 495 && b < 130) cost += 7200;
-        for (let q of rects) cost += overlap(a, b, q.x, q.y, q.w * .5 + 7, 27) * 10;
-        for (let q of units) cost += overlap(a, b, q.x, q.y - 4, q.size * .35, q.size * .38) * .36;
+        for (let q of rects) cost += overlap(a, b, q.x, q.y, q.w * .5 + 7, q.hh ?? 27) * 10;
+        for (let q of units) cost += overlap(a, b, q.jump?.x ?? q.x, (q.jump?.y ?? q.y) - 4, q.size * .35, q.size * .38) * .36;
         if (cost < best) {
           best = cost;
           x = a;
@@ -506,7 +724,8 @@ export class Arena extends BattleFX {
       }
       rects.push({
         x,
-        y,
+        y: u.role ? y-13 : y,
+        hh: u.role ? 40 : 27,
         w
       });
       pos.push({
@@ -531,8 +750,13 @@ export class Arena extends BattleFX {
       const k = focused ? r.input.length : 0,
         err = focused && this.error > .02;
       let color = err ? RED : focused ? MINT : u.r < .31 ? '#ff9478' : u.color;
-      if (Math.abs(x - u.x) > 22 || Math.abs(y - u.y) > u.size * .7 + 31) this.line([u.x, u.y, x, y], color + 'b5', 1.4);
+      if (Math.abs(x - u.x) > 22 || Math.abs(y - u.y) > u.size * .7 + 31) this.line([u.x, u.y - (this.opts.low ? 0 : flightHeight(u)), x, y], color + 'b5', 1.4);
       this.group(x + (err && !this.opts.low ? sin(this.clock * 130) * 3 : 0), y);
+      if (u.burn > 0) this.glow(0, 15, 80, '#ff6220', .8);
+      if (u.role) {
+        this.box(-49, -49, 98, 21, '#071123eb', color, 5, 1);
+        this.text(u.role === 'Assassin' && u.trigger < 1.25 ? 'DASH !' : u.role, 0, -39, 14, WHITE, 'JostBold');
+      }
       if (focused) this.glow(0, 0, w, color, .46, .36);
       this.box(-w / 2, -23, w, 46, focused ? '#062730f7' : '#060d1cf1', focused ? color : color + 'c0', 8, focused ? 2.3 : 1.5);
       const side = y > u.y ? -1 : 1;

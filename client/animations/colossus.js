@@ -1,6 +1,6 @@
 // The demon colossus of every third stage, a real 3D mesh: horned, winged and burning from within.
-// It prowls the rim, telegraphs every attack with its whole body, staggers when dodged and shatters when felled.
-import { sin, clamp, TAU, PI } from '../../engine/math.js';
+// It leaps between lanes, telegraphs every attack with its whole body, staggers when dodged and shatters when felled.
+import { sin, cos, clamp, PI } from '../../engine/math.js';
 import { lathe, tube, blade, join, curve, taper, rotX, rotY, rotZ, add, sub, mul, rgb, render, flame, skin } from './mesh.js';
 import { ATLAS } from '../paint.js';
 
@@ -80,14 +80,46 @@ function build(kind, low) {
 }
 
 // Draws the colossus at u, or its shattering when death > 0. Returns where its eyes, mouth and claws are.
+// Reuse just the local pose between mesh updates. The jump, landing shadow
+// and projectile origins remain in world space and move on every frame.
 export function drawColossus(p, u, death = 0) {
+  if (death || !u.live) return pose(p, u, death);
+  const main = p.c, detail = p.detail ?? 2;
+  const cache = u.poseCache ??= {canvas:document.createElement('canvas')};
+  const scale = Math.min(1.15, main.canvas.width / 1600);
+  const stamp = [detail, scale, p.opts.low, u.attack, u.enraged, !!u.fxFlash].join('/');
+  // Defer one pose when the scenery updates, unless the attack changed.
+  const age = p.clock - cache.time;
+  if (cache.stamp !== stamp || age > .09 || (!p.refreshedFloor && age >= [1/16,1/20,1/28][detail] - .001)) {
+    const sheet = cache.canvas;
+    if (sheet.width !== Math.ceil(800*scale)) {
+      sheet.width = Math.ceil(800*scale);
+      sheet.height = Math.ceil(660*scale);
+    }
+    const ctx = sheet.getContext('2d');
+    ctx.resetTransform();
+    ctx.clearRect(0,0,sheet.width,sheet.height);
+    ctx.setTransform(scale,0,0,scale,(400-u.x)*scale,(300-u.y)*scale);
+    p.c = ctx;
+    try {
+      cache.ports = pose(p,u,0);
+      Object.assign(cache,{x:u.x,y:u.y,time:p.clock,stamp});
+    } finally { p.c = main; }
+  }
+  main.drawImage(cache.canvas,u.x-400,u.y-300,cache.canvas.width/scale,cache.canvas.height/scale);
+  const move = ([x,y]) => [x+u.x-cache.x,y+u.y-cache.y];
+  const {eyes,mouth,hands} = cache.ports;
+  return {mouth:move(mouth),eyes:eyes.map(move),hands:hands.map(move)};
+}
+
+function pose(p, u, death) {
   const kind = Math.min(2, Math.floor(p.run.level / 3)),
-    low = !!p.opts.low,
+    low = !!p.opts.low || !p.detail,
     key = kind + (low ? 'l' : '');
   if (!cache.has(key)) cache.set(key, build(kind, low));
   const M = cache.get(key),
     L = M.L,
-    t = p.clock,
+    t = u.fxFrozenAt ?? p.clock,
     w = u.size * .8,
     rage = u.enraged ? 1 : 0,
     roar = clamp(u.roar || 0),
@@ -105,7 +137,7 @@ export function drawColossus(p, u, death = 0) {
   const ox = u.x + (u.fxp || 0) * (u.fxdx || 0) + quake,
     oy = u.y + 64 + (u.fxp || 0) * (u.fxdy || 0) * .6 + sin(t * 1.3) * 5 + slam * 30;
   // Pose: sway, lean over the arena, the head tracking; every attack has its own wind-up.
-  const yaw = .2 * sin(t * .37) - claw * .35 + rage * .04 * sin(t * 9),
+  const yaw = (u.fxTurn || 0) + .2 * sin(t * .37) - claw * .35 + rage * .04 * sin(t * 9),
     lean = .16 + slam * .3 - breath * .12 - stag * .25 + swing * .25,
     breathe = 1 + .015 * sin(t * (rage ? 3.2 : 1.6)),
     hy = .22 * sin(t * .53 + 1) * (1 - ch),
@@ -116,7 +148,7 @@ export function drawColossus(p, u, death = 0) {
   const jawT = q => headT(add(rotX(sub(q, HINGE), jawA), HINGE));
   const crownT = kind === 2 ? q => bodyT([q[0] * (1 + .06 * sin(t * 2)), q[1] + .02 * sin(t * 2 + Math.abs(q[0]) * 6), q[2]]) : headT;
   // Arms: both rise overhead for a slam, the right draws back to rake, and they crash down on the strike.
-  const raise = s => slam * 1.3 + (s > 0 ? claw * 1.1 : 0) + roar * .6;
+  const raise = s => (u.fxRaise || (u.jump && !p.opts.low ? sin(Math.PI*u.jump.progress) : 0)) + slam * 1.3 + (s > 0 ? claw * 1.1 : 0) + roar * .6;
   const armT = s => q => bodyT(add(rotX(rotZ([s * q[0], q[1], q[2]], s * (.12 * sin(t * .8 + s) + raise(s) - swing * .5)), -raise(s) * .7 + swing * .6 + .1 * sin(t * .6)), [s * SHOULDER[0], SHOULDER[1], SHOULDER[2]]));
   const flap = sin(t * (rage ? 2.6 : 1.4)) * .35 + slam * .5;
   const wingT = s => q => bodyT(add(rotY(rotZ([s * q[0], q[1], q[2]], s * flap), s * -.5), [s * WING[0], WING[1], WING[2]]));
@@ -135,7 +167,7 @@ export function drawColossus(p, u, death = 0) {
   const art = p.images?.cast;
   if (art && !skins.has(key)) skins.set(key, skin(art, ATLAS[7], rest(M, kind)));
   const uv = art && skins.get(key);
-  const at = render(p, parts.map(([m, T], i) => [m, T, uv && uv[i]]), { skin: art, texel: 20, x: ox, y: oy, w, pitch: 0, F: 2.6, rim: rgb(rage ? '#ff3048' : L.rim).map(v => v * .5), hot: rgb(hot), glow: .12 + .88 * rage + ch * .35, flash: flash * .85, fog: -.02, shatter: death, core: [0, 0, 0] });
+  const at = render(p, parts.map(([m, T], i) => [m, T, uv && uv[i]]), { skin: art, texel: 54, x: ox, y: oy, w, pitch: 0, F: 2.6, rim: rgb(rage ? '#ff3048' : L.rim).map(v => v * .5), hot: rgb(hot), glow: .12 + .88 * rage + ch * .35, flash: flash * .85, fog: -.02, shatter: death, core: [0, 0, 0] });
   const eyes = [-1, 1].map(s => at(headT([s * .052, .225, .135]))),
     mouth = at(jawT([0, .1, .11])),
     hands = [1, -1].map(s => at(armT(s)([.26, -.42, .3])));

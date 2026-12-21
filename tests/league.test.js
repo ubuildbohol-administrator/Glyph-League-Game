@@ -43,7 +43,8 @@ test('Ward, chain, gale, frost and nova have unique initials outside the enemy d
     run.update(1 / 60);
     const keys = run.units.map(u => u.word[0]);
     assert.equal(keys.length, new Set(keys).size);
-    if (t === 1000) {
+    if (t === 1000) assert.ok(run.units.find(u => u.guardian)?.jump);
+    if (t === 1060) {
       const u = run.units.find(u => u.guardian);
       assert.ok(u.channel > 0);
       for (const c of u.word) input(run, c);
