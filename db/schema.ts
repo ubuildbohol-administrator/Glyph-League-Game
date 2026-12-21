@@ -42,6 +42,13 @@ export const profiles = sqliteTable('profiles', {
   player: text().primaryKey().references(() => players.id, {onDelete: 'cascade'}),
   avatar: text(),
   banner: text(),
+  skin: integer().notNull().default(0),
+});
+
+export const profileCards = sqliteTable('profile_cards', {
+  serial: integer().primaryKey({ autoIncrement: true }),
+  player: text().notNull().unique().references(() => players.id, {onDelete: 'cascade'}),
+  code: text().notNull().unique(),
 });
 
 // One-way friends lists (adding someone needs no acceptance).

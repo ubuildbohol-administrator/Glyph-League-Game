@@ -16,10 +16,20 @@ const name = process.argv[2] || 'ash-knight';
 // Game state -> [Hyper3D catalog animation id (clip names contain it), start, end as shares of the clip, fps].
 // No catalog clip swings a sword, so the knight's strike is the overhead swing of a golf drive (only its front-facing second half);
 // the idle is the front-facing offensive stance. Slow clips bake at 10 fps; the game cross-fades between frames.
+// Models without a skeleton (floaters) use '@' motions instead: [motion, 0, seconds, fps], whole-body moves defined in the page.
+const FLOAT = { idle: ['@float', 0, 2, 10], walk: ['@drift', 0, 1, 12], attack: ['@lunge', 0, .8, 15], jump: ['@hop', 0, 1, 15] };
 const SPEC = {
   'ash-knight': {
     clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000089', 0, 1, 15], attack: ['human_000023', .5, .95, 10], jump: ['human_000171', 0, 1, 15] }, size: 320, views: [-.55, 0], pitch: .34
-  }
+  },
+  shade: { clips: FLOAT, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
+  soulflame: { clips: FLOAT, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
+  oracle: { clips: FLOAT, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
+  golem: { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000053', 0, 1, 15], attack: ['human_000038', .3, .8, 10], jump: ['human_000171', 0, 1, 15] }, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
+  firewing: { clips: { idle: ['bird_000003', 0, 1, 15], walk: ['bird_000001', 0, 1, 15], attack: ['bird_000002', 0, .3, 10], jump: ['bird_000001', 0, 1, 15] }, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
+  // The arena mage: one three-quarter view, mirrored by the game when it faces the other way.
+  mage: { clips: { idle: ['human_000093', 0, .25, 10], aim: ['human_000126', .25, .5, 10], cast: ['human_000064', .15, .65, 15], surge: ['human_000016', .1, .35, 10], hurt: ['human_000026', 0, .6, 15] }, size: 320, views: [-.5], pitch: .2, unlit: true },
+  'eclipse-king': { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000088', 0, 1, 15], attack: ['human_000165', 0, .46, 15], jump: ['human_000171', 0, 1, 15] }, size: 320, views: [-.55, 0], pitch: .34, unlit: true }
 };
 const preview = process.argv.includes('--preview');
 const spec = SPEC[name];
@@ -42,13 +52,16 @@ const spec = ${JSON.stringify(spec)}, preview = ${preview}, loader = new GLTFLoa
 const gltf = await loader.loadAsync('/model.glb');
 for (const f of ${JSON.stringify(extra)}) gltf.animations.push(...(await loader.loadAsync('/clips/' + f)).animations);
 const scene = new THREE.Scene(), root = gltf.scene;
+// Unlit models use Hyper3D's shaded texture, whose painted light already matches the 2D art; scene lights would darken it twice.
+if (spec.unlit) root.traverse(o => { if (o.isMesh) o.material = new THREE.MeshBasicMaterial({ map: o.material.map || o.material.emissiveMap, transparent: o.material.transparent, alphaTest: .5, side: THREE.DoubleSide }); });
 scene.add(root);
 // Match the game's key light (upper left, toward the viewer) with a warm rim from behind.
 scene.add(new THREE.HemisphereLight(0xd8d0ff, 0x2a1810, 1.3));
 const key = new THREE.DirectionalLight(0xfff1dc, 2.6); key.position.set(-.45, .6, .65); scene.add(key);
 const rim = new THREE.DirectionalLight(0xff6a2a, 1.8); rim.position.set(.5, .3, -.8); scene.add(rim);
 // Feet on y = 0, one unit tall, so the game can size frames like its other monsters.
-const box = new THREE.Box3().setFromObject(root), height = box.max.y - box.min.y;
+// Wide models (spread wings) fit their span instead, so nothing leaves the frame.
+const box = new THREE.Box3().setFromObject(root), height = Math.max(box.max.y - box.min.y, (box.max.x - box.min.x) / 1.15);
 root.scale.setScalar(1 / height);
 root.position.set(-(box.min.x + box.max.x) / 2 / height, -box.min.y / height, -(box.min.z + box.max.z) / 2 / height);
 const camera = new THREE.OrthographicCamera(-.62, .62, .62, -.62, -10, 10);
@@ -57,11 +70,25 @@ const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserv
 renderer.setSize(spec.size, spec.size); renderer.setClearColor(0, 0); renderer.outputColorSpace = THREE.SRGBColorSpace;
 // Where the feet (y = 0) and one unit of height land in a frame, so the game can stand the sprite on its shadow.
 const feet = (1 - new THREE.Vector3(0, 0, 0).project(camera).y) / 2, unit = (new THREE.Vector3(0, 1, 0).project(camera).y - new THREE.Vector3(0, 0, 0).project(camera).y) / 2;
-const mixer = new THREE.AnimationMixer(root), rows = [];
+const mixer = new THREE.AnimationMixer(root), rows = [], rest = root.position.clone(), rest0 = root.scale.x;
+// Whole-body motions for unrigged models, phase q in [0, 1): lift, lean toward the camera, turn and scale.
+const wave = q => Math.sin(q * Math.PI * 2);
+const MOTION = {
+  float: q => ({ y: .03 * wave(q), ry: .08 * wave(q), rz: .03 * wave(q + .25) }),
+  drift: q => ({ y: .025 * Math.abs(wave(q)), rx: .14, rz: .05 * wave(q) }),
+  lunge: q => { const w = Math.min(1, q / .4), t = Math.max(0, (q - .4) / .6), e = 1 - (1 - t) ** 3; return { rx: -.18 * w * (1 - e) + .35 * e, z: .14 * e, s: 1 - .05 * w + .13 * e }; },
+  hop: q => ({ y: .3 * Math.sin(Math.PI * q), sy: 1 - .12 * Math.sin(Math.PI * Math.min(1, q * 4)) })
+};
+const pose = (m = {}) => {
+  root.position.set(rest.x, rest.y + (m.y || 0), rest.z + (m.z || 0));
+  root.rotation.set(m.rx || 0, root.rotation.y, m.rz || 0);
+  root.scale.set(rest0 * (m.s || 1), rest0 * (m.s || 1) * (m.sy || 1), rest0 * (m.s || 1));
+};
 // In preview every clip plays whole at 3 fps from the front; otherwise the spec's spans at full rate.
 const jobs = preview
   ? gltf.animations.map(clip => ({ id: clip.name, clip, from: 0, span: Math.min(clip.duration, 30), frames: Math.min(90, Math.max(1, Math.round(clip.duration * 3))), views: [0] }))
   : Object.entries(spec.clips).map(([id, [source, a, b, fps]]) => {
+    if (source[0] === '@') return { id, motion: MOTION[source.slice(1)], clip: { name: source }, from: 0, span: b, frames: Math.round(b * fps), views: spec.views };
     const clip = gltf.animations.find(c => c.name.includes(source));
     if (!clip) throw new Error('No clip ' + source + ' in ' + gltf.animations.map(c => c.name));
     const span = clip.duration * (b - a);
@@ -79,13 +106,13 @@ let row = 0, next = 0;
 for (const job of jobs) {
   const start = next;
   mixer.stopAllAction();
-  mixer.clipAction(job.clip).play();
+  if (!job.motion) mixer.clipAction(job.clip).play();
   for (const yaw of job.views) {
     console.log('baking', job.id, 'view', yaw);
     await new Promise(r => setTimeout(r));
     for (let f = 0; f < job.frames; f++) {
-      mixer.setTime(job.from + f / job.frames * job.span);
-      root.rotation.y = yaw;
+      if (job.motion) pose(job.motion(f / job.frames)); else mixer.setTime(job.from + f / job.frames * job.span);
+      root.rotation.y = yaw + (job.motion?.(f / job.frames).ry || 0);
       renderer.render(scene, camera);
       const at = preview ? [f, row] : [next % cols, Math.floor(next / cols)];
       next++;
@@ -95,6 +122,7 @@ for (const job of jobs) {
     if (preview) { g.fillStyle = '#ff0'; g.fillText(job.id, 4, row * size + 28); }
     row++;
   }
+  pose();
   rows.push({ clip: job.id, source: job.clip.name, start, frames: job.frames, duration: job.span });
 }
 window.baked = { data: sheet.toDataURL('image/webp', preview ? .8 : .9), layout: { size, cols, views: spec.views, feet, unit, clips: rows } };

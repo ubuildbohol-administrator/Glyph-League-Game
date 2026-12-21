@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { league, report } from '../server/league.js';
+import { expiry } from '../server/social.js';
 import { openDatabase } from '../server/sqlite.js';
 import { one, two, start } from './fixture.js';
 
@@ -56,6 +57,52 @@ test('profiles show peak WPM with its level; players can be searched and befrien
   assert.equal((await api('friends', one)).players.length, 0, 'adding is one-way');
   await api('friend', two, { name: 'Ember_Mage', add: false });
   assert.equal((await api('friends', two)).players.length, 0);
+});
+
+test('profile cards persist, hide the CVC from visitors and require an explicit friend action', async t => {
+  const { db, api } = setup(t);
+  await api('register', one, { name: 'Ember_Mage' }, 201);
+  await api('register', two, { name: 'Frost Queen' }, 201);
+  const { card } = await api('profile&name=Ember_Mage', one);
+  assert.match(card.code, /^\d{12}$/);
+  assert.match(card.cvc, /^\d{4}$/);
+  assert.equal(card.expires, Date.UTC(2036, 4, 2, 10));
+  assert.deepEqual((await api('profile&name=Ember_Mage', one)).card, card);
+  const other = await api('profile&name=Frost%20Queen', two);
+  assert.notEqual(other.card.code, card.code);
+  assert.notEqual(other.card.cvc, card.cvc);
+  const invite = 'profile&invite=' + card.code;
+  assert.equal((await api(invite)).card.cvc, null);
+  const visitor = await api(invite, two);
+  assert.equal(visitor.name, 'Ember_Mage');
+  assert.equal(visitor.card.cvc, null);
+  assert.equal(visitor.friend, false);
+  await api('friend', two, { name: visitor.name, add: true });
+  assert.equal((await api(invite, two)).friend, true);
+  await api('profile&invite=123', two, undefined, 400);
+  db.prepare('UPDATE players SET joined=? WHERE id=?').bind(Date.UTC(2016, 4, 2, 10), one.id).run();
+  await api(invite, two, undefined, 410);
+  assert.equal(expiry(Date.UTC(2024, 1, 29)), Date.UTC(2034, 1, 28));
+});
+
+test('equipping a skin updates only your own card and keeps pictures and invite intact', async t => {
+  const { api } = setup(t);
+  await api('register', one, { name: 'Ember_Mage' }, 201);
+  await api('register', two, { name: 'Frost Queen' }, 201);
+  const player = await api('profile&name=Ember_Mage', one);
+  assert.equal(player.skin, 0);
+  const image = 'data:image/jpeg;base64,' + 'A'.repeat(400);
+  await api('picture', one, { kind: 'avatar', image });
+  await api('skin', null, { skin: 1 }, 401);
+  for (const skin of [-1, 5, '1', null, 2.5]) await api('skin', one, { skin }, 400);
+  for (const skin of [1, 2, 3, 4, 0]) {
+    await api('skin', one, { skin, player: two.id });
+    const visitor = await api('profile&invite=' + player.card.code, two);
+    assert.equal(visitor.skin, skin);
+    assert.equal(visitor.avatar, image);
+    assert.equal((await api('me', one)).skin, skin);
+    assert.equal((await api('profile&name=Frost%20Queen', two)).skin, 0);
+  }
 });
 
 test('only small raster pictures are stored, and only for your own profile', async t => {

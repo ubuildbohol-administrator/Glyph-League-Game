@@ -11,7 +11,7 @@ import { BattleFX } from './effects.js';
 import { wound, drawCorpse, GAIT, stride } from './impact.js';
 import { drawTunnel, drawWorm, heading } from './burrow.js';
 import { crackle, aegis, windWake, shieldImpact } from './spells.js';
-import { drawMonster } from './monsters.js';
+import { drawMonster, drawHero3d } from './monsters.js';
 import { drawColossus } from './colossus.js';
 import { flame } from './mesh.js';
 import { godRays, bokeh, flare } from './lighting.js';
@@ -470,7 +470,10 @@ export class Arena extends BattleFX {
     }
     this.c.save();
     if (look?.skin) this.c.filter = 'hue-rotate(' + skinHues[look.skin] + 'deg)';
-    this.fade(r.invuln > 0 && !this.opts.low ? .87 + .13 * cos(t * 32) : 1, () => this.sprite(pose, x, y, w, this.face));
+    // The 3D mage plays the clip matching the painted pose; Smooth detail keeps the painting.
+    const clip = ['idle', 'aim', 'cast', 'surge', 'hurt'][[0, 8, 9, 10, 11].indexOf(pose)],
+      at = pose === 9 ? 1 - (this.casting - .09) / .33 : pose === 10 ? 1 - clamp(this.power / .68) : pose === 11 ? (r.state === 'lost' ? 1 : 1 - this.hurt) : t / (pose ? 1.2 : 2.1);
+    this.fade(r.invuln > 0 && !this.opts.low ? .87 + .13 * cos(t * 32) : 1, () => this.detail && drawHero3d(this, clip, at, pose === 0 || pose === 8, x, y + 58, 150, this.face) || this.sprite(pose, x, y, w, this.face));
     this.c.restore();
     if (look?.familiar) {
       const fx = x + cos(phase*1.8)*93, fy = y-64+sin(phase*3)*14;

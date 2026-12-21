@@ -90,6 +90,15 @@ create table if not exists friends (
   primary key (player, friend)
 );
 
+alter table profiles add column if not exists skin integer not null default 0 check (skin between 0 and 4);
+
+create table if not exists profile_cards (
+  serial bigint generated always as identity primary key,
+  player text not null unique references players(id) on delete cascade,
+  code text not null unique
+);
+alter table profile_cards enable row level security;
+
 -- Only the game server (which connects as the database owner) may touch these tables.
 -- With RLS on and no policies, Supabase's public anon/authenticated API keys can read nothing,
 -- so emails, password hashes and session digests never leak through the REST API.

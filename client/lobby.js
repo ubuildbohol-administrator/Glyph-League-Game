@@ -48,7 +48,7 @@ export class Lobby {
     root.innerHTML = `
       <div id="home" hidden>
         <header>
-          <button type="button" class="identity" data-action="account"><span class="avatar">${icon('player')}</span><span id="player">Sign in</span></button>
+          <button type="button" class="identity" data-action="preview"><span class="avatar">${icon('player')}</span><span id="player">Sign in</span></button>
           <div class="tools">${control('mute', 'Toggle sound', 'sound')}${control('options', 'Settings', 'settings')}${control('fullscreen', 'Full screen', 'full')}</div>
         </header>
         <div class="masthead">
@@ -121,11 +121,31 @@ export class Lobby {
   async refresh() {
     try {
       this.me = await call('me');
+      this.syncSkin();
     } catch {
       this.me = null;
     }
     this.sync();
     this.refreshBest();
+  }
+
+  // The same journal drives gameplay and the owner's card. Serialize saves so
+  // quickly cycling through the available styles cannot publish a stale skin.
+  async syncSkin() {
+    const me = this.me;
+    if (!me?.profile || me.skin === undefined || this.savingSkin === me) return;
+    this.savingSkin = me;
+    try {
+      while (this.me === me && me.skin !== this.game.book.skin) {
+        const skin = this.game.book.skin;
+        await call('skin', { skin });
+        me.skin = skin;
+      }
+    } catch {
+      if (this.me === me) this.message('Skin equipped locally. Reopen your profile to sync it.', 3000);
+    } finally {
+      if (this.savingSkin === me) this.savingSkin = null;
+    }
   }
 
   async refreshBest() {
@@ -203,6 +223,7 @@ export class Lobby {
     g.sound.wake();
     g.sound.cue('pick');
     if (code === 'close') return this.dismiss();
+    if (code === 'preview') return this.me?.profile ? this.profile(this.me.profile.name) : this.account();
     if (code === 'submit-ranked') {
       this.dismiss();
       return g.playRanked();
@@ -255,6 +276,7 @@ export class Lobby {
       const unlocked = styles.filter(s => s[2] <= g.book.chain);
       g.book[part] = (g.book[part]+1) % unlocked.length;
       saveJournal(g.book);
+      if (part === 'skin') this.syncSkin();
       return this.journal();
     }
     if (code.startsWith('variant-')) {
@@ -306,6 +328,10 @@ export class Lobby {
       return;
     }
     if (code === 'versus') return this.versus();
+    if (code === 'invite-signin') {
+      sessionStorage.setItem('glyph.invite', this.invite);
+      return this.account();
+    }
     if (code === 'players') return this.players();
     if (code.startsWith('who-')) return this.profile(code.slice(4));
     if (code === 'befriend' || code === 'unfriend') return this.befriend(code === 'befriend');
@@ -372,7 +398,11 @@ export class Lobby {
       await this.refresh();
       if (!this.me?.profile) throw new Error('Could not restore your session. Check cookies and sign in again.');
       if (!this.dialog.open || !form.isConnected) return;
-      this.rankedBrief();
+      const invite = sessionStorage.getItem('glyph.invite');
+      if (invite) {
+        sessionStorage.removeItem('glyph.invite');
+        await this.profile(null, invite);
+      } else this.rankedBrief();
     } catch (error) {
       err.textContent = error.message;
     } finally {
@@ -384,7 +414,7 @@ export class Lobby {
   players() {
     const signed = !!this.me?.profile, rev = this.revision + 1;
     this.frame('players', 'Players', `
-      <form data-op="search" class="find"><input name="q" type="search" required minlength="2" maxlength="18" placeholder="Search by player name" aria-label="Search by player name" autocomplete="off"><button type="submit" class="gold">Search</button></form>
+      <form data-op="search" class="find"><input name="q" type="search" required minlength="2" maxlength="18" placeholder="Player name or 12-digit code" aria-label="Player name or code" autocomplete="off"><button type="submit" class="gold">Search</button></form>
       <div class="error" role="alert"></div><div class="people" id="found"></div>
       <div class="eyebrow">Friends</div>
       <div class="people" id="friends">${signed ? '<p class="fine">Loading…</p>' : '<p class="fine">Sign in to keep a friends list.</p>'}</div>
@@ -401,35 +431,59 @@ export class Lobby {
     const list = this.dialog.querySelector('#found'), err = this.dialog.querySelector('.error'), rev = this.revision;
     err.textContent = '';
     try {
-      const d = await call('search', undefined, { q: new FormData(form).get('q') });
+      const q = new FormData(form).get('q').trim();
+      if (/^\d{4} ?\d{4} ?\d{4}$/.test(q)) return this.profile(null, q.replaceAll(' ', ''));
+      const d = await call('search', undefined, { q });
       if (this.revision === rev) list.innerHTML = d.players.length ? d.players.map(person).join('') : '<p class="fine">No player names start with that.</p>';
     } catch (e) {
       if (this.revision === rev) err.textContent = e.message;
     }
   }
 
-  async profile(name) {
+  async profile(name, invite = null, editing = false) {
+    const rev = this.revision;
     let p;
     try {
-      p = await call('profile', undefined, { name });
+      p = await call('profile', undefined, invite ? { invite } : { name });
     } catch (e) {
+      if (rev === this.revision && name && name === this.me?.profile?.name && !this.dialog.open) this.account();
       return this.message(e.message, 3000);
     }
+    if (rev !== this.revision) return;
+    if (p.mine) {
+      p.skin = this.game.book.skin;
+      this.syncSkin();
+    }
     this.viewing = p.name;
+    this.invite = p.card?.code;
     const peak = p.peak ? STAGES[p.peak.level - 1] : null;
     const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
     const pick = (kind, label) => `<label class="outline">${label}<input type="file" accept="image/*" data-kind="${kind}" hidden></label>`;
     const signed = !!this.me?.profile;
+    const pictures = p.mine || p.avatar || p.banner ? `
+      <details class="profile-pictures" ${editing ? 'open' : ''}>
+        <summary>Profile pictures</summary>
+        ${p.avatar || p.banner ? `<div class="profile-top">${p.banner ? `<img class="banner" src="${encode(p.banner)}" alt="">` : ''}${p.avatar ? face(p.avatar, 'big') : ''}</div>` : ''}
+        ${p.mine ? `<div class="actions">${pick('avatar', p.avatar ? 'Change picture' : 'Add picture')}${pick('banner', p.banner ? 'Change background' : 'Add background')}
+          ${p.avatar ? buttons('drop-avatar', 'Remove picture') : ''}${p.banner ? buttons('drop-banner', 'Remove background') : ''}</div>` : ''}
+      </details>` : '';
     const actions = p.mine
-      ? pick('avatar', p.avatar ? 'Change picture' : 'Add picture') + pick('banner', p.banner ? 'Change background' : 'Add background') + (p.avatar ? buttons('drop-avatar', 'Remove picture') : '') + (p.banner ? buttons('drop-banner', 'Remove background') : '')
-      : signed ? buttons(p.friend ? 'unfriend' : 'befriend', p.friend ? 'Remove friend' : 'Add friend', p.friend ? 'outline' : 'gold') : buttons('account', 'Sign in to add friends', 'outline');
+      ? buttons('journal', 'Mage journal', 'link', 'book') + buttons('account', 'Account', 'link', 'player')
+      : signed ? buttons(p.friend ? 'unfriend' : 'befriend', p.friend ? 'Remove friend' : 'Add friend', p.friend ? 'outline' : 'gold') : buttons(p.card ? 'invite-signin' : 'account', 'Sign in to add friends', 'outline');
     this.frame('profile', encode(p.name), `
-      <div class="profile-top">${p.banner ? `<img class="banner" src="${encode(p.banner)}" alt="">` : '<div class="banner"></div>'}${face(p.avatar, 'big')}</div>
+      <div class="player-pass" aria-live="polite"></div>
       <dl class="peak">${stat('Peak speed', p.peak ? p.peak.wpm + ' WPM' : '—')}${stat('Peak level', peak ? 'Level ' + peak.numeral + ' · ' + peak.name : '—')}
         ${stat('Furthest run', p.furthest ? 'Level ' + STAGES[p.furthest - 1].numeral : '—')}${stat('Best run', p.best ? format(p.best) : '—')}</dl>
-      <p class="fine">${p.peak ? 'Peak is the fastest ranked arena on the all-time board.' : 'Ranked runs appear here once played.'} Playing since ${new Date(p.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}.</p>
+      <p class="fine"><strong style="color:${styles[p.skin ?? 0][1]}">${styles[p.skin ?? 0][0]} wizard</strong> · Playing since ${new Date(p.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</p>
       <div class="error" role="alert"></div>
-      <div class="actions">${actions}${buttons('players', 'All players', 'link')}</div>`, p.mine ? 'Your profile' : 'Player profile');
+      <div class="profile-links">${actions}${buttons('players', 'All players', 'link')}</div>${pictures}`, p.mine ? 'Your profile' : 'Player profile');
+    const slot = this.dialog.querySelector('.player-pass');
+    try {
+      const { mountCard } = await import('./profile-card.js');
+      await mountCard(slot, p, this.game.opts.low);
+    } catch {
+      slot.textContent = 'Profile card unavailable. Reopen the profile to try again.';
+    }
   }
 
   async befriend(add) {
@@ -447,7 +501,7 @@ export class Lobby {
     try {
       if (err) err.textContent = file ? 'Uploading…' : '';
       await call('picture', { kind, image: file ? await shrink(file, kind) : null });
-      await this.profile(this.viewing);
+      await this.profile(this.viewing, null, true);
     } catch (e) {
       if (err?.isConnected) err.textContent = e.message;
     }
@@ -548,6 +602,7 @@ export class Lobby {
       <div class="switches">${['skin','staff','spell','familiar'].map(part => buttons('look-'+part,
         part.toUpperCase()+'<span>'+(!b[part] && part==='familiar' ? 'None' : styles[b[part]][0])+'</span>')).join('')}</div>
       <p class="fine">Tap to cycle styles. Unlock Orchid at 5 clean words, Aurora at 15 and Solar at 30.</p>
+      ${this.me?.profile ? buttons('preview', 'View profile card', 'link', 'player') : ''}
       <h3>Arena mastery · ${b.arenas.length}/10</h3>
       <p>${b.arenas.map(i => '✦ '+STAGES[i].name).join(' · ') || 'Clear an arena to earn its badge.'}</p>
       ${buttons('practice','Back to practice','outline')}

@@ -264,7 +264,7 @@ const BUDGET = 3;
 // Hyper3D models baked into sprite sheets by illustrations/bake3d.mjs: frames in a grid of s.cols, each clip's views in turn.
 // A missing clip falls back to the first row.
 // They draw as two cross-faded images, cheaper than any mesh; until a sheet loads, the mesh above stands in.
-const MODELS = { miniboss: 'ash-knight' }, sheets = {};
+const MODELS = { basic: 'shade', fast: 'firewing', tank: 'golem', titan: 'golem', splitter: 'soulflame', shard: 'soulflame', evolver: 'oracle', miniboss: 'ash-knight', boss: 'eclipse-king', hero: 'mage' }, sheets = {};
 function sheet(type, ctx) {
   const name = MODELS[type];
   if (!name || typeof Image === 'undefined') return null;
@@ -284,6 +284,26 @@ function sheet(type, ctx) {
       }, () => {});
   }
   return s.ready ? s : null;
+}
+/* The arena mage's baked 3D frame: clip at phase (0-1, wrapping when loop), feet at (x, feet), h pixels tall,
+   facing right when flip. Returns false until the sheet has loaded, so the painted pose can stand in. */
+export function drawHero3d(p, clip, phase, loop, x, feet, h, flip) {
+  const s = sheet('hero', p.c);
+  if (!s) return false;
+  const c = s.clips.find(k => k.clip === clip) || s.clips[0],
+    f = (loop ? (phase % 1 + 1) % 1 : Math.min(phase, .999)) * c.frames, f0 = Math.floor(f), D = h / s.unit, ctx = p.c;
+  ctx.save();
+  ctx.translate(x, feet);
+  if (flip) ctx.scale(-1, 1);
+  for (const [i, a] of [[f0, 1], [loop ? (f0 + 1) % c.frames : Math.min(f0 + 1, c.frames - 1), f - f0]]) {
+    if (a < .05) continue;
+    ctx.globalAlpha *= a;
+    const n = c.start + i;
+    ctx.drawImage(s.img, n % s.cols * s.size, Math.floor(n / s.cols) * s.size, s.size, s.size, -D / 2, -D * s.feet, D, D);
+    ctx.globalAlpha /= a;
+  }
+  ctx.restore();
+  return true;
 }
 function drawBaked(p, s, u, x, y, w, o) {
   const clip = u.jump ? 'jump' : u.channel > 0 ? 'attack' : o.bake ? 'walk' : 'idle',

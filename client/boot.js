@@ -64,7 +64,12 @@ export function mount() {
     view.sync();
     view.refresh().then(() => {
       const params = new URLSearchParams(location.search);
-      if (params.get('profile') === '1' && game.screen === 'title') {
+      const invite = params.get('invite') || (view.me?.profile && params.get('profile') === '1' && sessionStorage.getItem('glyph.invite'));
+      if (invite && game.screen === 'title') {
+        sessionStorage.removeItem('glyph.invite');
+        history.replaceState(null, '', location.pathname);
+        view.profile(null, invite);
+      } else if (params.get('profile') === '1' && game.screen === 'title') {
         history.replaceState(null, '', location.pathname);
         view.account(true);
       } else if (/^[A-Z2-9]{5}$/.test(params.get('duel') || '') && game.screen === 'title') {

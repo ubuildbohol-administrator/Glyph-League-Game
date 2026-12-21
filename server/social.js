@@ -18,18 +18,54 @@ const byName = (db, name) => {
   return db.prepare('SELECT id, name, joined FROM players WHERE name_key=?').bind(name.trim().toLowerCase()).first();
 };
 
-export async function profile(db, uid, name) {
-  const player = await byName(db, name);
+// Issue on first profile view so existing players also receive a persistent
+// card. Use the original join date even if the first view is years later.
+export function expiry(joined) {
+  const end = new Date(joined), month = end.getUTCMonth();
+  end.setUTCFullYear(end.getUTCFullYear() + 10);
+  if (end.getUTCMonth() !== month) end.setUTCDate(0); // Leap-day anniversary.
+  return end.getTime();
+}
+
+async function issueCard(db, id) {
+  const read = () => db.prepare('SELECT serial,code FROM profile_cards WHERE player=?').bind(id).first();
+  let card = await read();
+  for (let i = 0; !card && i < 6; i++) {
+    const parts = crypto.getRandomValues(new Uint16Array(3));
+    const code = Array.from(parts, n => String(n % 10000).padStart(4,'0')).join('');
+    await db.prepare('INSERT INTO profile_cards(player,code) VALUES (?,?) ON CONFLICT DO NOTHING')
+      .bind(id,code).run();
+    card = await read();
+  }
+  requireThat(card, 'Could not issue a profile card. Try again.', 503);
+  return card;
+}
+
+export async function profile(db, uid, name, invite = null, now = Date.now()) {
+  let player;
+  if (invite !== null) {
+    requireThat(/^\d{12}$/.test(invite), 'Invalid player code.', 400);
+    player = await db.prepare('SELECT p.id,p.name,p.joined FROM players p JOIN profile_cards c ON c.player=p.id WHERE c.code=?')
+      .bind(invite).first();
+    requireThat(player, 'Unknown player code.', 404);
+    requireThat(now < expiry(player.joined), 'This profile card has expired.', 410);
+  } else player = await byName(db, name);
   requireThat(player, 'No player has that name.', 404);
+  const { serial, code } = await issueCard(db,player.id);
+  // Cosmetic only. A permutation of the four-digit space repeats every
+  // 10,000 serials. Only the permanent 12-digit code identifies a player.
+  const cvc = uid === player.id ? String((serial * 7127 + 1927) % 10000).padStart(4,'0') : null;
   const card = await db.prepare(CARD + ' WHERE p.id=?').bind(player.id).first();
-  const pictures = await db.prepare('SELECT banner FROM profiles WHERE player=?').bind(player.id).first();
+  const pictures = await db.prepare('SELECT banner, skin FROM profiles WHERE player=?').bind(player.id).first();
   const reach = await db.prepare("SELECT max(level) AS level, max(score) AS score FROM standings WHERE player=? AND period='all' AND stage=0").bind(player.id).first();
   const friend = uid ? await db.prepare('SELECT 1 AS yes FROM friends WHERE player=? AND friend=?').bind(uid, player.id).first() : null;
   return {
     name: player.name,
     joined: player.joined,
+    card: { code, cvc, expires: expiry(player.joined) },
     avatar: card.avatar || null,
     banner: pictures?.banner || null,
+    skin: pictures?.skin ?? 0,
     peak: card.wpm == null ? null : { wpm: card.wpm, level: card.level },
     furthest: reach?.level || 0,
     best: reach?.score || 0,
@@ -65,6 +101,14 @@ export async function befriend(db, uid, body, now) {
   requireThat(count.n < MAX_FRIENDS, 'Your friends list is full.', 409);
   await db.prepare('INSERT INTO friends(player, friend, since) VALUES (?,?,?) ON CONFLICT DO NOTHING').bind(uid, other.id, now).run();
   return { friend: true };
+}
+
+// Journal unlocks are local cosmetics. Only the signed-in player's choice is published.
+export async function equipSkin(db, uid, { skin }) {
+  requireThat(Number.isInteger(skin) && skin >= 0 && skin <= 4, 'Unknown wizard skin.');
+  await db.prepare('INSERT INTO profiles(player, skin) VALUES (?,?) ON CONFLICT(player) DO UPDATE SET skin=excluded.skin')
+    .bind(uid, skin).run();
+  return { skin };
 }
 
 export async function picture(db, uid, body) {

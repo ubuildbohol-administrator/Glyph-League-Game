@@ -4,7 +4,7 @@ import { PROTOCOL } from '../engine/match.js';
 import { STAGES } from '../engine/catalog.js';
 import { replay, Rejected, requireThat } from './verify.js';
 import { duel } from './duel.js';
-import { profile as viewProfile, search, friends, befriend, picture } from './social.js';
+import { profile as viewProfile, search, friends, befriend, picture, equipSkin } from './social.js';
 export const today = now => new Date(now).toISOString().slice(0, 10);
 export const json = (data, status = 200, extra = {}) => Response.json(data, {
   status,
@@ -175,7 +175,7 @@ export async function league(request, db, identity, provider, now = Date.now()) 
     requireThat(Number.isInteger(stage) && stage >= 0 && stage <= STAGES.length && Number.isSafeInteger(offset) && offset >= 0 && offset <= 100000, 'Invalid board.');
     return json(await board(db, uid, params.get('period') === 'today' ? today(now) : 'all', stage, offset));
   }
-  if (get && op === 'profile') return json(await viewProfile(db, uid, params.get('name')));
+  if (get && op === 'profile') return json(await viewProfile(db, uid, params.get('name'), params.get('invite'), now));
   if (get && op === 'search') return json(await search(db, params.get('q')));
   const profile = uid ? await db.prepare('SELECT name FROM players WHERE id=?').bind(uid).first() : null;
   if (get && op === 'friends') {
@@ -183,9 +183,11 @@ export async function league(request, db, identity, provider, now = Date.now()) 
     return json(await friends(db, uid));
   }
   if (get && op === 'me') {
+    const look = profile && await db.prepare('SELECT skin FROM profiles WHERE player=?').bind(uid).first();
     return json({
       provider,
       profile,
+      skin: look?.skin ?? 0,
       email: identity?.email || null,
       day: today(now)
     });
@@ -207,6 +209,7 @@ export async function league(request, db, identity, provider, now = Date.now()) 
   if (op === 'start') return json(await issue(db, uid, data, now), 201);
   if (op === 'friend') return json(await befriend(db, uid, data, now));
   if (op === 'picture') return json(await picture(db, uid, data));
+  if (op === 'skin') return json(await equipSkin(db, uid, data));
   if (op === 'finish') {
     const result = await submit(db, uid, data, now);
     return json({
