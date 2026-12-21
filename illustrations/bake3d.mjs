@@ -11,25 +11,26 @@ import puppeteer from 'puppeteer-core';
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
 const name = process.argv[2] || 'ash-knight';
-// Views turn the model left only (radians); the game mirrors them for the right, which also keeps clips that
-// swing the body around from showing their back.
+// One view turned left (radians); the game mirrors it for the right, which also keeps clips that swing the body
+// around from showing their back. Every extra view or frame costs graphics memory for as long as the game runs:
+// keep all eight sheets together under about 200 MB decoded (191 MB now), or the GPU runs short and Chrome wipes canvases to black.
 // Game state -> [Hyper3D catalog animation id (clip names contain it), start, end as shares of the clip, fps].
 // No catalog clip swings a sword, so the knight's strike is the overhead swing of a golf drive (only its front-facing second half);
 // the idle is the front-facing offensive stance. Slow clips bake at 10 fps; the game cross-fades between frames.
 // Models without a skeleton (floaters) use '@' motions instead: [motion, 0, seconds, fps], whole-body moves defined in the page.
-const FLOAT = { idle: ['@float', 0, 2, 10], walk: ['@drift', 0, 1, 12], attack: ['@lunge', 0, .8, 15], jump: ['@hop', 0, 1, 15] };
+const FLOAT = { idle: ['@float', 0, 2, 8], walk: ['@drift', 0, 1, 10], attack: ['@lunge', 0, .8, 12], jump: ['@hop', 0, 1, 12] };
 const SPEC = {
   'ash-knight': {
-    clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000089', 0, 1, 15], attack: ['human_000023', .5, .95, 10], jump: ['human_000171', 0, 1, 15] }, size: 320, views: [-.55, 0], pitch: .34
+    clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000089', 0, 1, 10], attack: ['human_000023', .5, .95, 10], jump: ['human_000171', 0, 1, 12] }, size: 320, views: [-.55], pitch: .34
   },
-  shade: { clips: FLOAT, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
-  soulflame: { clips: FLOAT, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
-  oracle: { clips: FLOAT, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
-  golem: { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000053', 0, 1, 15], attack: ['human_000038', .3, .8, 10], jump: ['human_000171', 0, 1, 15] }, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
-  firewing: { clips: { idle: ['bird_000003', 0, 1, 15], walk: ['bird_000001', 0, 1, 15], attack: ['bird_000002', 0, .3, 10], jump: ['bird_000001', 0, 1, 15] }, size: 224, views: [-.55, 0], pitch: .34, unlit: true },
+  shade: { clips: FLOAT, size: 224, views: [-.55], pitch: .34, unlit: true },
+  soulflame: { clips: FLOAT, size: 224, views: [-.55], pitch: .34, unlit: true },
+  oracle: { clips: FLOAT, size: 224, views: [-.55], pitch: .34, unlit: true },
+  golem: { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000053', 0, 1, 10], attack: ['human_000038', .3, .8, 10], jump: ['human_000171', 0, 1, 12] }, size: 224, views: [-.55], pitch: .34, unlit: true },
+  firewing: { clips: { idle: ['bird_000003', 0, 1, 10], walk: ['bird_000001', 0, 1, 10], attack: ['bird_000002', 0, .3, 10], jump: ['bird_000001', 0, 1, 12] }, size: 224, views: [-.55], pitch: .34, unlit: true },
   // The arena mage: one three-quarter view, mirrored by the game when it faces the other way.
-  mage: { clips: { idle: ['human_000093', 0, .25, 10], aim: ['human_000126', .25, .5, 10], cast: ['human_000064', .15, .65, 15], surge: ['human_000016', .1, .35, 10], hurt: ['human_000026', 0, .6, 15] }, size: 320, views: [-.5], pitch: .2, unlit: true },
-  'eclipse-king': { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000088', 0, 1, 15], attack: ['human_000165', 0, .46, 15], jump: ['human_000171', 0, 1, 15] }, size: 320, views: [-.55, 0], pitch: .34, unlit: true }
+  mage: { clips: { idle: ['human_000093', 0, .25, 10], aim: ['human_000126', .25, .5, 10], cast: ['human_000064', .15, .65, 12], surge: ['human_000016', .1, .35, 10], hurt: ['human_000026', 0, .6, 12] }, size: 320, views: [-.5], pitch: .2, unlit: true },
+  'eclipse-king': { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000088', 0, 1, 10], attack: ['human_000165', 0, .46, 12], jump: ['human_000171', 0, 1, 12] }, size: 320, views: [-.55], pitch: .34, unlit: true }
 };
 const preview = process.argv.includes('--preview');
 const spec = SPEC[name];
@@ -64,12 +65,10 @@ const rim = new THREE.DirectionalLight(0xff6a2a, 1.8); rim.position.set(.5, .3, 
 const box = new THREE.Box3().setFromObject(root), height = Math.max(box.max.y - box.min.y, (box.max.x - box.min.x) / 1.15);
 root.scale.setScalar(1 / height);
 root.position.set(-(box.min.x + box.max.x) / 2 / height, -box.min.y / height, -(box.min.z + box.max.z) / 2 / height);
-const camera = new THREE.OrthographicCamera(-.62, .62, .62, -.62, -10, 10);
+const W = 1.6, camera = new THREE.OrthographicCamera(-W, W, W, -W, -10, 10);
 camera.position.set(0, .5 + Math.sin(spec.pitch), Math.cos(spec.pitch)); camera.lookAt(0, .5, 0); camera.updateMatrixWorld();
 const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-renderer.setSize(spec.size, spec.size); renderer.setClearColor(0, 0); renderer.outputColorSpace = THREE.SRGBColorSpace;
-// Where the feet (y = 0) and one unit of height land in a frame, so the game can stand the sprite on its shadow.
-const feet = (1 - new THREE.Vector3(0, 0, 0).project(camera).y) / 2, unit = (new THREE.Vector3(0, 1, 0).project(camera).y - new THREE.Vector3(0, 0, 0).project(camera).y) / 2;
+renderer.setClearColor(0, 0); renderer.outputColorSpace = THREE.SRGBColorSpace;
 const mixer = new THREE.AnimationMixer(root), rows = [], rest = root.position.clone(), rest0 = root.scale.x;
 // Whole-body motions for unrigged models, phase q in [0, 1): lift, lean toward the camera, turn and scale.
 const wave = q => Math.sin(q * Math.PI * 2);
@@ -94,35 +93,59 @@ const jobs = preview
     const span = clip.duration * (b - a);
     return { id, clip, from: clip.duration * a, span, frames: Math.max(1, Math.round(span * fps)), views: spec.views };
   });
-const size = preview ? 160 : spec.size, total = jobs.reduce((n, j) => n + j.frames * j.views.length, 0);
+// Every frame of a job, posed in turn.
+const each = async (job, fn) => {
+  mixer.stopAllAction();
+  if (!job.motion) mixer.clipAction(job.clip).play();
+  for (const yaw of job.views) {
+    await new Promise(r => setTimeout(r));
+    for (let f = 0; f < job.frames; f++) {
+      if (job.motion) pose(job.motion(f / job.frames)); else mixer.setTime(job.from + f / job.frames * job.span);
+      root.rotation.y = yaw + (job.motion?.(f / job.frames).ry || 0);
+      fn(f, yaw);
+    }
+  }
+  pose();
+};
+// Measure pass: render every frame wide and find where any pixel lands, so the square frame fits the whole motion
+// (leaps and slams included) instead of cutting the model off at its edge.
+const M = 128, px = new Uint8Array(M * M * 4), gl = renderer.getContext();
+let x0 = M, x1 = -1, y0 = M, y1 = -1;
+renderer.setSize(M, M, false);
+for (const job of jobs) await each(job, () => {
+  renderer.render(scene, camera);
+  gl.readPixels(0, 0, M, M, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) if (px[(y * M + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+});
+const at = p => -W + (p + .5) / M * 2 * W, pad = 2 * W / M * 1.5;
+// Horizontally centred on the feet so the game's mirroring stays put; vertically just around the motion.
+const half = Math.max(Math.abs(at(x0)), Math.abs(at(x1)), (at(y1) - at(y0)) / 2) + pad, mid = (at(y0) + at(y1)) / 2;
+Object.assign(camera, { left: -half, right: half, top: mid + half, bottom: mid - half }); camera.updateProjectionMatrix();
+// Where the feet (y = 0) and one unit of height land in a frame, so the game can stand the sprite on its shadow.
+const feet = (1 - new THREE.Vector3(0, 0, 0).project(camera).y) / 2, unit = (new THREE.Vector3(0, 1, 0).project(camera).y - new THREE.Vector3(0, 0, 0).project(camera).y) / 2;
+// A bigger frame gets more pixels, so the model keeps the sharpness spec.size gave the old .62 frame.
+const size = preview ? 160 : Math.ceil(spec.size * Math.min(1.4, half / .62) / 16) * 16, total = jobs.reduce((n, j) => n + j.frames * j.views.length, 0);
 // Preview keeps one row per clip to read; the game sheet packs frames 16 to a row so no space is wasted.
 const cols = preview ? Math.max(...jobs.map(j => j.frames)) : 16;
 const sheet = document.createElement('canvas');
 sheet.width = cols * size; sheet.height = (preview ? jobs.length : Math.ceil(total / cols)) * size;
 if (sheet.width > 16384 || sheet.height > 16384) throw new Error('Sheet too large: lower fps or shorten a span');
 const g = sheet.getContext('2d');
-renderer.setSize(size, size);
+renderer.setSize(size, size, false);
+console.log('frame', half.toFixed(2), 'size', size);
 let row = 0, next = 0;
 for (const job of jobs) {
   const start = next;
-  mixer.stopAllAction();
-  if (!job.motion) mixer.clipAction(job.clip).play();
-  for (const yaw of job.views) {
-    console.log('baking', job.id, 'view', yaw);
-    await new Promise(r => setTimeout(r));
-    for (let f = 0; f < job.frames; f++) {
-      if (job.motion) pose(job.motion(f / job.frames)); else mixer.setTime(job.from + f / job.frames * job.span);
-      root.rotation.y = yaw + (job.motion?.(f / job.frames).ry || 0);
-      renderer.render(scene, camera);
-      const at = preview ? [f, row] : [next % cols, Math.floor(next / cols)];
-      next++;
-      g.drawImage(renderer.domElement, at[0] * size, at[1] * size);
-      if (preview) { g.fillStyle = '#fff'; g.font = '12px sans-serif'; g.fillText((f / job.frames).toFixed(2), f * size + 4, row * size + 14); }
-    }
-    if (preview) { g.fillStyle = '#ff0'; g.fillText(job.id, 4, row * size + 28); }
-    row++;
-  }
-  pose();
+  console.log('baking', job.id);
+  await each(job, (f, yaw) => {
+    if (!f && yaw !== job.views[0]) row++;
+    renderer.render(scene, camera);
+    const cell = preview ? [f, row] : [next % cols, Math.floor(next / cols)];
+    next++;
+    g.drawImage(renderer.domElement, cell[0] * size, cell[1] * size);
+    if (preview) { g.fillStyle = '#fff'; g.font = '12px sans-serif'; g.fillText((f / job.frames).toFixed(2), f * size + 4, row * size + 14); if (!f) { g.fillStyle = '#ff0'; g.fillText(job.id, 4, row * size + 28); } }
+  });
+  row++;
   rows.push({ clip: job.id, source: job.clip.name, start, frames: job.frames, duration: job.span });
 }
 window.baked = { data: sheet.toDataURL('image/webp', preview ? .8 : .9), layout: { size, cols, views: spec.views, feet, unit, clips: rows } };

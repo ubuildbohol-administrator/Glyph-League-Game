@@ -34,8 +34,11 @@ export class Arena extends BattleFX {
   // Cache slow scenery separately from combat. Smooth keeps the floor still.
   scenery(stage, t) {
     const main = this.c, lv = stage.theme;
-    const key = [this.run.level, this.detail, this.opts.low, main.canvas.width].join('/');
-    const floor = this.floorLayer ??= document.createElement('canvas');
+    // When the GPU runs short, Chrome wipes canvases; these two are opaque, so a wiped one shows black until repainted.
+    const lost = this.floorLayer?.getContext('2d').isContextLost?.() || this.backdrop?.getContext('2d').isContextLost?.();
+    const key = lost ? null : [this.run.level, this.detail, this.opts.low, main.canvas.width].join('/');
+    const repaint = () => { this.floorKey = null; };
+    const floor = this.floorLayer ??= Object.assign(document.createElement('canvas'), { oncontextrestored: repaint });
     const period = this.opts.low || !this.detail ? Infinity : this.detail === 1 ? .2 : .1;
     this.refreshedFloor = key !== this.floorKey || t - this.floorTime >= period || t < this.floorTime;
     if (this.refreshedFloor) {
@@ -50,7 +53,7 @@ export class Arena extends BattleFX {
       try {
         // The background and vignette are static, even when masonry moves.
         if (key !== this.floorKey) {
-          this.backdrop = Number.isFinite(period) ? document.createElement('canvas') : null;
+          this.backdrop = Number.isFinite(period) ? Object.assign(document.createElement('canvas'), { oncontextrestored: repaint }) : null;
           if (this.backdrop) {
             this.backdrop.width = width;
             this.backdrop.height = floor.height;
@@ -65,7 +68,7 @@ export class Arena extends BattleFX {
         if (this.backdrop) c.drawImage(this.backdrop,0,0,1600,900);
         terrain(this, t, lv);
         godRays(this, t, lv);
-        this.floorKey = key;
+        this.floorKey = lost ? null : key;
         this.floorTime = t;
       } finally { this.c = main; }
     }
