@@ -23,7 +23,7 @@ const MATTER = {
   burrower: { kind: 'ichor', col: '#b5651d' }
 };
 // Footfalls per second for creatures that walk on legs; the rest hover, fly or slither.
-export const GAIT = { tank: 1.25, titan: .95, miniboss: 1.1 };
+export const GAIT = { tank: 1.9, titan: 1.5, miniboss: 1.7 };
 export const stride = u => u.walk * GAIT[u.type] * PI + u.phase;
 const GRAVITY = 1500;
 const rand = (a, b) => a + Math.random() * (b - a);

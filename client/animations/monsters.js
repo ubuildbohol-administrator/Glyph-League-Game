@@ -273,8 +273,9 @@ function sheet(type, ctx) {
     s = sheets[name] = { ready: false };
     const img = new Image();
     img.src = `/art/models/${name}.webp`;
-    Promise.all([import(`/art/models/${name}.js`), img.decode()])
-      .then(([layout]) => {
+    // Kept as a bitmap so every frame is decoded up front: an <img> decodes regions lazily, a ~30 ms stall the first time a clip plays.
+    Promise.all([import(`/art/models/${name}.js`), img.decode().then(() => globalThis.createImageBitmap ? createImageBitmap(img).catch(() => img) : img)])
+      .then(([layout, img]) => {
         // One invisible pixel on the arena canvas sends the sheet to the GPU now, not on its first visible frame.
         ctx.save();
         ctx.globalAlpha = .004;
@@ -284,6 +285,11 @@ function sheet(type, ctx) {
       }, () => {});
   }
   return s.ready ? s : null;
+}
+// Loads every sheet on the title screen, so no foe's first entrance or death stalls a fight while its sheet decodes and uploads.
+// shortcut: needs ~210 MB of decoded sheets, so only where the browser reports 4 GB or more; elsewhere sheets still load on first sight.
+export function preloadModels(ctx) {
+  if (navigator.deviceMemory >= 4) for (const type in MODELS) sheet(type, ctx);
 }
 // Frame position in clip c at phase (0-1): [frame, next frame, blend]. Loops wrap the last frame into the first,
 // forward-and-back clips (idle slices with no true repeat) bounce at both ends, one-shots hold their last frame.
@@ -344,8 +350,11 @@ function drawBaked(p, s, u, x, y, w, o) {
     ctx.drawImage(s.img, n % s.cols * s.size, Math.floor(n / s.cols) * s.size, s.size, s.size, -D / 2, -D * s.feet, D, D);
     ctx.globalAlpha /= a;
   };
-  frame(f0, 1);
-  if (mix > .05) frame(f1, mix);
+  // Only the near-still idle cross-fades; blending a moving body's frames shows two bodies, so motion cuts cleanly.
+  if (clip === 'idle') {
+    frame(f0, 1);
+    if (mix > .05) frame(f1, mix);
+  } else frame(mix < .5 ? f0 : f1, 1);
   ctx.restore();
   return q => [x + q[0] * W, feet - q[1] * W];
 }

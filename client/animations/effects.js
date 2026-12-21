@@ -674,7 +674,12 @@ export class BattleFX extends Painter {
         g.addColorStop(.88, col + '32');
         g.addColorStop(.97, col + 'aa');
         g.addColorStop(1, col + '00');
-        this.oval(0, 0, rr, rr, g);
+        // Inside 53% the gradient is clear, so only the ring is filled: the widest effect on screen, a quarter fewer pixels.
+        c.beginPath();
+        c.arc(0, 0, rr, 0, TAU);
+        c.arc(0, 0, rr * .53, 0, TAU, true);
+        c.fillStyle = g;
+        c.fill();
         this.ring(0, 0, rr * .971, WHITE, 4 * fade);
         for (let i = 0; i < 14; i++) {
           let a = i * TAU / 14 + t * 1.6;

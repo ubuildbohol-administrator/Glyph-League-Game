@@ -21,16 +21,16 @@ const name = process.argv[2] || 'ash-knight';
 const FLOAT = { idle: ['@float', 0, 2, 8], walk: ['@drift', 0, 1, 10], attack: ['@lunge', 0, .8, 12], jump: ['@hop', 0, 1, 12] };
 const SPEC = {
   'ash-knight': {
-    clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000089', 0, 1, 10], attack: ['human_000023', .5, .95, 10], jump: ['human_000171', 0, 1, 12] }, size: 320, views: [-.55], pitch: .34
+    clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000089', 0, 1, 20], attack: ['human_000023', .5, .95, 10], jump: ['human_000171', 0, 1, 12] }, size: 320, views: [-.55], pitch: .34
   },
   shade: { clips: FLOAT, size: 224, views: [-.55], pitch: .34, unlit: true },
   soulflame: { clips: FLOAT, size: 224, views: [-.55], pitch: .34, unlit: true },
   oracle: { clips: FLOAT, size: 224, views: [-.55], pitch: .34, unlit: true },
-  golem: { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000053', 0, 1, 10], attack: ['human_000038', .3, .8, 10], jump: ['human_000171', 0, 1, 12] }, size: 224, views: [-.55], pitch: .34, unlit: true },
+  golem: { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000053', 0, 1, 20], attack: ['human_000038', .3, .8, 10], jump: ['human_000171', 0, 1, 12] }, size: 224, views: [-.55], pitch: .34, unlit: true },
   firewing: { clips: { idle: ['bird_000003', 0, 1, 10], walk: ['bird_000001', 0, 1, 10], attack: ['bird_000002', 0, .3, 10], jump: ['bird_000001', 0, 1, 12] }, size: 224, views: [-.55], pitch: .34, unlit: true },
   // The arena mage: one three-quarter view, mirrored by the game when it faces the other way.
   mage: { clips: { idle: ['human_000093', 0, .25, 10], aim: ['human_000126', .25, .5, 10], cast: ['human_000064', .15, .65, 12], surge: ['human_000016', .1, .35, 10], hurt: ['human_000026', 0, .6, 12] }, size: 320, views: [-.5], pitch: .2, unlit: true },
-  'eclipse-king': { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000088', 0, 1, 10], attack: ['human_000165', 0, .46, 12], jump: ['human_000171', 0, 1, 12] }, size: 320, views: [-.55], pitch: .34, unlit: true }
+  'eclipse-king': { clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000088', 0, 1, 20], attack: ['human_000165', 0, .46, 12], jump: ['human_000171', 0, 1, 12] }, size: 320, views: [-.55], pitch: .34, unlit: true }
 };
 const preview = process.argv.includes('--preview');
 const spec = SPEC[name];

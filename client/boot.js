@@ -1,4 +1,5 @@
 import { Game } from './main.js';
+import { preloadModels } from './animations/monsters.js';
 import { Lobby } from './lobby.js';
 async function assets() {
   const urls = {
@@ -14,7 +15,8 @@ async function assets() {
     const image = new Image();
     image.src = '/art/' + url + '.webp';
     await image.decode();
-    images[key] = image;
+    // A bitmap stays decoded; an <img> can be re-decoded on a later draw, which stalls that frame.
+    images[key] = globalThis.createImageBitmap ? await createImageBitmap(image).catch(() => image) : image;
   });
   await Promise.all([...files, ...['Jost', 'JostBold', 'Crown'].map(font => document.fonts.load('20px ' + font))]);
   return images;
@@ -44,6 +46,7 @@ export function mount() {
   assets().then(images => {
     if (controller.signal.aborted) return;
     game = new Game(canvas, images);
+    preloadModels(game.c);
     game.detail = 2;
     // Auto starts at 70% resolution and climbs once frames have room, so no stage opens with a stutter.
     q = [2, 0, 3][game.opts.graphics];
