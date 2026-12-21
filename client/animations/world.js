@@ -107,7 +107,8 @@ export class Arena extends BattleFX {
       for (let i = 0; i < 4; i++) {
         this.glow(180 + i*405 + sin(t*.17+i)*110, 630 + 55*cos(t*.21+i), 360, stage.tint, .105, .21);
       }
-      for (const [x,y,z,a] of this.dust.slice(0, 26)) {
+      for (let i=0; i<26; i++) {
+        const [x,y,z,a] = this.dust[i];
         const speed = 20 + z*50;
         if (!lv) {
           const px = x + 46*sin(t+a), py = (y+t*speed)%960;
@@ -187,7 +188,7 @@ export class Arena extends BattleFX {
       });
     }
     // Falling bodies sort with the living so depth stays correct.
-    const bodies = [...active, ...this.corpses].sort((a, b) => a.y - b.y),
+    const bodies = this.corpses.length ? [...active, ...this.corpses].sort((a, b) => a.y - b.y) : active,
       draw = b => b.u ? drawCorpse(this, b) : this.enemy(b);
     for (let b of bodies) if (b.y < CY || b.lift > 0) draw(b);
     this.hero();
@@ -473,11 +474,14 @@ export class Arena extends BattleFX {
       else this.glow(x,y,134,RED,recoil);
     }
     this.c.save();
-    if (look?.skin) this.c.filter = 'hue-rotate(' + skinHues[look.skin] + 'deg)';
     // The 3D mage plays the clip matching the painted pose; Smooth detail keeps the painting.
     const clip = ['idle', 'aim', 'cast', 'surge', 'hurt'][[0, 8, 9, 10, 11].indexOf(pose)],
       at = pose === 9 ? 1 - (this.casting - .09) / .33 : pose === 10 ? 1 - clamp(this.power / .68) : pose === 11 ? (r.state === 'lost' ? 1 : 1 - this.hurt) : t / (pose ? 1.2 : 2.1);
-    this.fade(r.invuln > 0 && !this.opts.low ? .87 + .13 * cos(t * 32) : 1, () => this.detail && drawHero3d(this, clip, at, pose === 0 || pose === 8, x, y + 58, 150, this.face) || this.sprite(pose, x, y, w, this.face));
+    this.fade(r.invuln > 0 && !this.opts.low ? .87 + .13 * cos(t * 32) : 1, () => {
+      if (this.detail && drawHero3d(this, clip, at, pose === 0 || pose === 8, x, y + 58, 150, this.face)) return;
+      if (look?.skin) this.c.filter = 'hue-rotate(' + skinHues[look.skin] + 'deg)';
+      this.sprite(pose, x, y, w, this.face);
+    });
     this.c.restore();
     if (look?.familiar) {
       const fx = x + cos(phase*1.8)*93, fy = y-64+sin(phase*3)*14;
@@ -775,32 +779,47 @@ export class Arena extends BattleFX {
       const size = u.guardian ? 31 : focused ? 30 : 27,
         len = this.width(u.word, size, 'JostBold', 1.15),
         w = Math.max(len + 37, u.role ? 108 : 82);
-      let best = Infinity,
-        x = u.x,
-        y = u.y,
-        candidates = [];
+      let best = Infinity, x = u.x, y = u.y;
       // Keep a guardian's word by the marked landing site during the leap.
       const anchor = u.jump || u;
       const top = anchor.y - u.size * .53 - 32,
         bt = anchor.y + u.size * .43 + 27;
-      for (let bias of [0, 49, -49, 91, -91]) {
-        candidates.push([anchor.x + bias, top, Math.abs(bias) * .5], [anchor.x + bias, bt, 35 + Math.abs(bias) * .5]);
-      }
-      for (let s of [-1, 1]) candidates.push([anchor.x + s * (w * .5 + u.size * .54), anchor.y - 14, 60], [anchor.x + s * (w * .5 + u.size * .54), anchor.y + 36, 65]);
-      for (let i = 1; i < 5; i++) candidates.push([anchor.x, top - i * 45, 80 + i * 22], [anchor.x, bt + i * 45, 95 + i * 22]);
       const overlap = (a, b, x1, y1, hw, hh) => Math.max(0, hw + w / 2 - Math.abs(a - x1)) * Math.max(0, hh + (u.role ? 37 : 24) - Math.abs(b - (u.role ? 13 : 0) - y1));
-      for (let [a, b, cost] of candidates) {
+      // Overlap penalties only add to the cost. Stop as soon as the current
+      // placement cannot win, keeping the original order for tied positions.
+      function consider(a, b, cost) {
+        if (cost >= best) return;
         a = clamp(a, w / 2 + 30, 1570 - w / 2);
         b = clamp(b, u.role ? 161 : 130, 719);
         cost += overlap(a, b, CX, CY - 20, 71, 78) * .6;
-        if (Math.abs(a - 800) < 210 && b < 130) cost += 400;
-        if (a < 495 && b < 130) cost += 7200;
-        for (let q of rects) cost += overlap(a, b, q.x, q.y, q.w * .5 + 7, q.hh ?? 27) * 10;
-        for (let q of units) cost += overlap(a, b, q.jump?.x ?? q.x, (q.jump?.y ?? q.y) - 4, q.size * .35, q.size * .38) * .36;
-        if (cost < best) {
-          best = cost;
-          x = a;
-          y = b;
+        if (cost >= best) return;
+        for (const q of rects) {
+          cost += overlap(a, b, q.x, q.y, q.w * .5 + 7, q.hh ?? 27) * 10;
+          if (cost >= best) return;
+        }
+        for (const q of units) {
+          cost += overlap(a, b, q.jump?.x ?? q.x, (q.jump?.y ?? q.y) - 4, q.size * .35, q.size * .38) * .36;
+          if (cost >= best) return;
+        }
+        best = cost;
+        x = a;
+        y = b;
+      }
+      consider(anchor.x, top, 0);
+      if (best > 0) {
+        consider(anchor.x, bt, 35);
+        for (const bias of [49, -49, 91, -91]) {
+          consider(anchor.x + bias, top, Math.abs(bias) * .5);
+          consider(anchor.x + bias, bt, 35 + Math.abs(bias) * .5);
+        }
+        for (const side of [-1, 1]) {
+          const edge = anchor.x + side * (w * .5 + u.size * .54);
+          consider(edge, anchor.y - 14, 60);
+          consider(edge, anchor.y + 36, 65);
+        }
+        for (let i = 1; i < 5 && best > 80 + i * 22; i++) {
+          consider(anchor.x, top - i * 45, 80 + i * 22);
+          consider(anchor.x, bt + i * 45, 95 + i * 22);
         }
       }
       rects.push({

@@ -90,9 +90,9 @@ export function skin(img, box, parts) {
 // The atlas is a pattern moved by the face's affine map: one fill, with no clip (clips are slow on GPU canvases).
 const PATTERNS = new WeakMap();
 let MAP; // made on first paint: Node (tests) has no DOMMatrix
-function paint(c, img, P, U) {
-  const [[x0, y0], [x1, y1], [x2, y2]] = P,
-    [[u0, v0], [u1, v1], [u2, v2]] = U;
+function paint(c, img, P, U, k1) {
+  const [x0, y0] = P[0], [x1, y1] = P[k1], [x2, y2] = P[k1+1],
+    [u0, v0] = U[0], [u1, v1] = U[k1], [u2, v2] = U[k1+1];
   const du1 = u1 - u0, dv1 = v1 - v0, du2 = u2 - u0, dv2 = v2 - v0, det = du1 * dv2 - du2 * dv1;
   // Faces seen edge-on from the front have no painting of their own; they keep the flat colour.
   if (Math.abs(det) < 3) return;
@@ -106,7 +106,8 @@ function paint(c, img, P, U) {
   pattern.fill.setTransform(MAP);
   c.fillStyle = pattern.fill;
   c.beginPath();
-  for (const [x, y] of P) {
+  for (let i = 0; i < 3; i++) {
+    const [x, y] = P[i ? k1 + i - 1 : 0];
     const l = Math.hypot(x - mx, y - my) || 1;
     c.lineTo(x + (x - mx) / l * .8, y + (y - my) / l * .8);
   }
@@ -263,6 +264,9 @@ export function render(p, parts, o) {
   const rim = o.rim || [120, 140, 200],
     hot = o.hot || [255, 190, 110],
     pulse = .7 + .3 * sin(p.clock * 6);
+  const hotRGB = hot.join();
+  const charTint = o.char > .01 ? 'rgba(26,6,10,' + o.char + ')' : null;
+  const flashTint = o.flash > .01 ? 'rgba(255,255,255,' + o.flash + ')' : null;
   c.lineJoin = 'round';
   c.lineWidth = .8;
   for (const f of faces) {
@@ -294,16 +298,17 @@ export function render(p, parts, o) {
     // The painted texture only where a face is big enough on screen to show it; the art colour covers the rest.
     if (f.uv && f.area * px > (o.texel ?? 40) * 1.56 * (detail > 1 ? 1 : 5)) {
       // A skinned face: the painting over the flat colour, then the same light, glow and flashes laid on top.
-      for (let k = 1; k < s.length - 1; k++) paint(c, o.skin, [s[0], s[k], s[k + 1]], [f.uv[0], f.uv[k], f.uv[k + 1]]);
-      const veil = [['4,2,10', clamp(.6 * (1 - lit) + (1 - fog) * .7 - spec, 0, .85)], [hot.join(), g * .8], [CHAR.join(), o.char || 0], ['255,255,255', o.flash || 0]];
-      // The clip paths replaced the face's path, so trace it again.
+      for (let k = 1; k < s.length - 1; k++) paint(c, o.skin, s, f.uv, k);
+      const dark = clamp(.6 * (1 - lit) + (1 - fog) * .7 - spec, 0, .85);
+      if (dark <= .01 && g * .8 <= .01 && !charTint && !flashTint) continue;
+      // Texture triangles replaced the face path. Retrace only for visible overlays.
       c.beginPath();
       for (const [x, y] of s) c.lineTo(x, y);
       c.closePath();
-      for (const [rgbs, a] of veil) if (a > .01) {
-        c.fillStyle = 'rgba(' + rgbs + ',' + a + ')';
-        c.fill();
-      }
+      if (dark > .01) { c.fillStyle = 'rgba(4,2,10,' + dark + ')'; c.fill(); }
+      if (g * .8 > .01) { c.fillStyle = 'rgba(' + hotRGB + ',' + g * .8 + ')'; c.fill(); }
+      if (charTint) { c.fillStyle = charTint; c.fill(); }
+      if (flashTint) { c.fillStyle = flashTint; c.fill(); }
     }
   }
   c.restore();

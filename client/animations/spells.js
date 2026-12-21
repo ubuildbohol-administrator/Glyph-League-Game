@@ -2,6 +2,7 @@
 // Nova shockwave. Drawing only; the simulation has already applied every spell.
 import { sin, cos, clamp, ease, PI, TAU, CX, CY, rng } from '../../engine/math.js';
 import { WHITE } from '../paint.js';
+import { expire } from './lifetime.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const ICE = '#bfefff',
@@ -282,13 +283,13 @@ export function stepSpells(p, dt) {
     g.v *= Math.exp(-dt * 1.6);
     g.a += g.curl * dt;
   }
-  p.gusts = p.gusts.filter(g => g.age < g.life);
+  expire(p.gusts);
   for (const n of p.novas) n.age += dt;
-  p.novas = p.novas.filter(n => n.age < .9);
+  expire(p.novas, .9);
   for (const k of p.cracks) k.age += dt;
-  p.cracks = p.cracks.filter(k => k.age < k.life);
+  expire(p.cracks);
   for (const r of p.ripples) r.age += dt;
-  p.ripples = p.ripples.filter(r => r.age < .55);
+  expire(p.ripples, .55);
   if (p.run?.barrier > 0) p.wardAge += dt;else p.wardAge = 0;
 }
 

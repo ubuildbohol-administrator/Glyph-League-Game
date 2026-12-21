@@ -22,14 +22,18 @@ const shard = lathe([[0,1],[.29,.14],[0,-.38]],5,'#94caff',1,(_,j)=>j===2);
 const rock = lathe([[.12,.62],[.63,.18],[.49,-.31],[.21,-.52]],5,'#281f31');
 
 // Tilt a 3D orbit around the core, then project with a moving focal distance.
-function orbit(view,angle,radius,height=0) {
+function orbit(view,angle,radius,height=0,point=[]) {
   const x=radius*cos(angle), z=radius*sin(angle);
   const y=z*view.pitch+height, k=view.focal/(view.focal-z);
-  return [view.x+k*(x*view.c-y*view.s),view.y+k*(y*view.c+x*view.s),k];
+  point[0]=view.x+k*(x*view.c-y*view.s);
+  point[1]=view.y+k*(y*view.c+x*view.s);
+  point[2]=k;
+  return point;
 }
 
 function disc(p,v,t,color,edge,count) {
   const c=p.c;
+  const start=[], end=[];
   c.save();
   c.globalCompositeOperation='lighter';
   for (let j=0;j<3;j++) {
@@ -38,10 +42,10 @@ function disc(p,v,t,color,edge,count) {
       const d=dust[i], r=v.r*(.14+.87*d.r);
       const a=d.a+t*(4+2*d.z)/(d.r+.4);
       const h=d.h*(8+v.r*.102)*(1+d.r);
-      const [x,y,k]=orbit(v,a,r,h);
-      const [ex,ey]=orbit(v,a+.009+d.k*.041,r,h);
-      c.moveTo(x,y); c.lineTo(ex,ey);
-      if (i%49===0) p.glow(x,y,15*k,j===1?color:edge,.88);
+      orbit(v,a,r,h,start);
+      orbit(v,a+.009+d.k*.041,r,h,end);
+      c.moveTo(start[0],start[1]); c.lineTo(end[0],end[1]);
+      if (i%49===0) p.glow(start[0],start[1],15*start[2],j===1?color:edge,.88);
     }
     c.lineWidth=[1.1,1.7,2][j];
     c.strokeStyle=[light+'d5',color+'aa',edge+'ba'][j];
@@ -258,6 +262,7 @@ export function drawCast(g) {
     sheet.width=size; sheet.height=size*9/16;
     g.castLayer=new Painter(sheet.getContext('2d',{alpha:false}),g.images,g.opts);
     g.castLayer.c.setTransform(size/1600,0,0,size/1600,0,0);
+    s.paintedAt=null;
   }
   const p=g.castLayer;
   p.detail=s.compact ? 0 : g.detail;
@@ -265,7 +270,14 @@ export function drawCast(g) {
   // Keep rendering bounded on high-refresh displays and leave time for
   // the arena behind competitive overlays. Alpha follows every display frame.
   const interval = s.compact ? 1/24 : 1/60;
-  if (s.paintedAt == null || s.age-s.paintedAt >= interval-.001) {
+  const repaint = s.paintedAt == null || s.age-s.paintedAt >= interval-.001;
+  // On a high-refresh display, the previous opaque cutaway may still cover
+  // the screen. Do not composite it twice. Fades and live overlays always draw.
+  const opaque = !s.compact && s.exit == null && t >= .115 && t <= .81;
+  if (!repaint && opaque && s.presentedWidth === g.canvas.width && s.presentedHeight === g.canvas.height) return;
+  s.presentedWidth = opaque ? g.canvas.width : null;
+  s.presentedHeight = opaque ? g.canvas.height : null;
+  if (repaint) {
     p.run={level:s.level};
     if(s.boss) {
       s.view={bank:0,zoom:1};

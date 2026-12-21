@@ -9,6 +9,7 @@ import { beginBossScene } from './boss-scene.js';
 import { beginCast } from './cinematic.js';
 import { impactFloor } from './quake.js';
 import { flare } from './lighting.js';
+import { expire } from './lifetime.js';
 
 /* Combat events fan out into audio, transient lights and simulated debris.
    The visual random stream never changes future words or enemy spawns. */
@@ -562,11 +563,12 @@ export class BattleFX extends Painter {
     this.shake *= Math.exp(-dt * 9);
     for (let f of this.effects) f.age += dt;
     for (let f of this.strikes) f.age += dt;
+    const drag = Math.exp(-dt * 2.1);
     for (let p of this.particles) {
       p.age += dt;
       p.angle += p.spin * dt;
-      p.vx *= Math.exp(-dt * 2.1);
-      p.vy *= Math.exp(-dt * 2.1);
+      p.vx *= drag;
+      p.vy *= drag;
       p.vz -= dt * 670;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -578,9 +580,9 @@ export class BattleFX extends Painter {
         p.vy *= .84;
       }
     }
-    this.effects = this.effects.filter(f => f.age < f.life);
-    this.strikes = this.strikes.filter(f => f.age < (f.life || .39));
-    this.particles = this.particles.filter(p => p.age < p.life);
+    expire(this.effects);
+    if (this.strikes.length) this.strikes = this.strikes.filter(f => f.age < (f.life || .39));
+    expire(this.particles);
   }
 
   seal(x, y, r, ratio, time, col, details = 1) {

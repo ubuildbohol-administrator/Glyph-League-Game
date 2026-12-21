@@ -3,9 +3,18 @@ import { journal, record, shareText } from './records.js';
 
 // Smooth motion at any refresh rate: the simulation steps at 60 Hz, and each drawn frame shows
 // every foe part way between its last two steps (one step behind, never guessed ahead).
-const MOVING = ['x', 'y', 'r'], RISING = ['age', 'walk', 'channel'];
 function remember(run) {
-  for (const u of run.units) u.prev = [u.x, u.y, u.r, u.age, u.walk, u.channel, u.lift || 0, u.jump?.progress];
+  for (const u of run.units) {
+    const prev = u.prev ??= [];
+    prev[0] = u.x;
+    prev[1] = u.y;
+    prev[2] = u.r;
+    prev[3] = u.age;
+    prev[4] = u.walk;
+    prev[5] = u.channel;
+    prev[6] = u.lift || 0;
+    prev[7] = u.jump?.progress;
+  }
   run.prevElapsed = run.elapsed;
 }
 export function blend(run, k) {
@@ -20,15 +29,28 @@ export function blend(run, k) {
       u.jump.progress = p[7] + (u.jump.progress - p[7]) * k;
     }
     // A jump of more than 90 px is a teleport (surfacing, a landing): show it at once.
-    if ((u.x - p[0]) ** 2 + (u.y - p[1]) ** 2 < 8100) MOVING.forEach((f, i) => u[f] = p[i] + (u[f] - p[i]) * k);
+    if ((u.x - p[0]) ** 2 + (u.y - p[1]) ** 2 < 8100) {
+      u.x = p[0] + (u.x - p[0]) * k;
+      u.y = p[1] + (u.y - p[1]) * k;
+      u.r = p[2] + (u.r - p[2]) * k;
+    }
     // Counters that reset (a charge that fired) must not sweep backwards.
-    RISING.forEach((f, i) => { if (u[f] >= p[i + 3]) u[f] = p[i + 3] + (u[f] - p[i + 3]) * k; });
+    if (u.age >= p[3]) u.age = p[3] + (u.age - p[3]) * k;
+    if (u.walk >= p[4]) u.walk = p[4] + (u.walk - p[4]) * k;
+    if (u.channel >= p[5]) u.channel = p[5] + (u.channel - p[5]) * k;
   }
   const elapsed = run.elapsed;
   if (run.prevElapsed != null && elapsed >= run.prevElapsed) run.elapsed = run.prevElapsed + (elapsed - run.prevElapsed) * k;
   return () => {
     for (let i = 0; i < saved.length; i += 10) {
-      Object.assign(saved[i], { x: saved[i + 1], y: saved[i + 2], r: saved[i + 3], age: saved[i + 4], walk: saved[i + 5], channel: saved[i + 6], lift: saved[i + 7] });
+      const u = saved[i];
+      u.x = saved[i + 1];
+      u.y = saved[i + 2];
+      u.r = saved[i + 3];
+      u.age = saved[i + 4];
+      u.walk = saved[i + 5];
+      u.channel = saved[i + 6];
+      u.lift = saved[i + 7];
       if (saved[i + 8]) saved[i + 8].progress = saved[i + 9];
     }
     run.elapsed = elapsed;

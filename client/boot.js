@@ -46,7 +46,7 @@ export function mount() {
   assets().then(images => {
     if (controller.signal.aborted) return;
     game = new Game(canvas, images);
-    preloadModels(game.c);
+    preloadModels(game.c, controller.signal);
     game.detail = 2;
     // Auto starts at 70% resolution and climbs once frames have room, so no stage opens with a stutter.
     q = [2, 0, 3][game.opts.graphics];

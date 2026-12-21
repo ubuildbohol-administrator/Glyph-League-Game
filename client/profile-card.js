@@ -284,7 +284,12 @@ export async function mountCard(container, player, reduced) {
   for (const canvas of back ? [front, back] : [front]) {
     const face=document.createElement('span');
     face.className='pass-face';
-    face.append(canvas);
+    const foil=document.createElement('span');
+    foil.className='pass-foil';
+    const spectrum=document.createElement('span');
+    spectrum.className='pass-spectrum';
+    foil.append(spectrum);
+    face.append(canvas,foil);
     faces.append(face);
   }
   tilt.append(faces);

@@ -1422,41 +1422,53 @@ dialog.card { width: min(860px, 96vw); }
 }
 /* Diffracted bands and a tighter specular reflection follow the pointer.
    The reverse has a clear window over the QR and its quiet zone. */
-.pass-face::before, .pass-face::after {
-  content: "";
+.pass-foil {
   position: absolute;
   inset: 0;
   z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
   opacity: 0;
   transition: opacity .32s;
   mix-blend-mode: screen;
+  box-shadow: inset 0 0 0 2px #ffe6a9, inset 0 0 18px #73eaff55;
 }
-.pass-face::before {
+/* Translate fixed gradients so pointer moves don't repaint their stops.
+   The moving mask is twice the card size. The bands keep their original
+   235% by 180% scale and travel against the highlight. */
+.pass-spectrum, .pass-foil::after {
+  content: "";
+  position: absolute;
+  inset: -50%;
+  transform: translate3d(calc((var(--mx, 50%) - 50%) / 2), calc((var(--my, 50%) - 50%) / 2), 0);
+}
+.pass-spectrum {
+  opacity: .70833;
+  mask-image: radial-gradient(ellipse 34% 47.5%, #000 2%, #0009 48%, transparent 95%);
+}
+.pass-spectrum::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 117.5%;
+  height: 90%;
+  transform: translate3d(calc(100% / 2.35 - var(--mx, 50%)), calc(100% / 1.8 - var(--my, 50%)), 0);
   background:
     repeating-linear-gradient(117deg, #fff4 0 1px, transparent 1px 4px),
     repeating-linear-gradient(117deg, #ac58ff, #4d9eff 5%, #43ffda 9%, #fff497 13%, #ff8e69 17%, #fd60ba 21%, #ac58ff 25%);
-  background-size: auto, 235% 180%;
-  background-position: center, var(--mx) var(--my);
   background-blend-mode: overlay;
-  mask-image: radial-gradient(ellipse 68% 95% at var(--mx) var(--my), #000 2%, #0009 48%, transparent 95%);
 }
-.pass-face::after {
-  background: radial-gradient(ellipse 50% 70% at var(--mx) var(--my), #fffa, #e7ffff36 38%, transparent 75%);
-  box-shadow: inset 0 0 0 2px #ffe6a9, inset 0 0 18px #73eaff55;
+.pass-foil::after {
+  background: radial-gradient(ellipse 25% 35%, #fffa, #e7ffff36 38%, transparent 75%);
 }
-.pass-face:nth-child(2)::before {
-  mask-image: linear-gradient(to right, #000 45%, transparent 66%),
-    radial-gradient(ellipse 68% 95% at var(--mx) var(--my), #000 2%, #0009 48%, transparent 95%);
-  mask-composite: intersect;
-}
-.pass-face:nth-child(2)::after { mask-image: linear-gradient(to right, #000 45%, transparent 66%); }
-.lit .pass-face::before { opacity: .34; }
-.lit .pass-face::after { opacity: .48; }
+.pass-face:nth-child(2) .pass-foil { mask-image: linear-gradient(to right, #000 45%, transparent 66%); }
+.lit .pass-foil { opacity: .48; }
 .player-pass .still .pass-faces { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .player-pass .pass-tilt, .player-pass .pass-faces { transition: none; }
   .player-pass .pass-tilt { transform: none; }
-  .pass-face::after, .pass-face::before { display: none; }
+  .pass-foil { display: none; }
 }
 .pass-controls { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 0; gap: 8px; }
 .pass-controls button { font-size: 15px; min-height: 40px; padding: 6px 10px; }

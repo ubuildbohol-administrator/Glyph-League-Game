@@ -75,6 +75,9 @@ export class Lobby {
     this.keys = root.querySelector('#keys');
     this.quick = root.querySelector('#touch-menu');
     this.dialog.addEventListener('close', () => {
+      // A closed dialog stays in the DOM. Release the two full-size card
+      // surfaces and their event handlers until the next profile preview.
+      if (!this.dialog.open) this.dialog.querySelector('.player-pass')?.remove();
       this.revision++;
       // Closing the room dialog before a round starts leaves the room.
       if (this.game.duel && this.game.screen === 'title') this.game.leaveDuel();
@@ -110,8 +113,9 @@ export class Lobby {
 
   touchPrompt() {
     const run = this.game.run;
-    const enemies = run.nearest().filter(u => run.visible(u)).sort((a, b) => Number(!!b.guardian) - Number(!!a.guardian));
-    const label = run.lock ? run.input + ' · ' + run.lock.word.slice(run.input.length) : enemies.slice(0, 5).map(u => u.word).join('   ');
+    const label = run.lock ? run.input + ' · ' + run.lock.word.slice(run.input.length) :
+      run.nearest().filter(u => run.visible(u)).sort((a, b) => Number(!!b.guardian) - Number(!!a.guardian))
+        .slice(0, 5).map(u => u.word).join('   ');
     if (this.touchLabel !== label) {
       this.keys.querySelector('output').textContent = label || 'Get ready';
       this.touchLabel = label;

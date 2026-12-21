@@ -8,6 +8,7 @@ import { furrow, wormCorpse } from './burrow.js';
 import { drawDissolve } from './dissolve.js';
 import { drawMonster } from './monsters.js';
 import { drawColossus } from './colossus.js';
+import { expire } from './lifetime.js';
 
 // What each creature is made of decides what flies out when it is hit.
 const MATTER = {
@@ -185,9 +186,11 @@ export function step(p, dt) {
     s.trail.unshift([s.x, s.y]);
     if (s.trail.length > 9) s.trail.pop();
   }
-  const landed = p.shots.filter(s => s.age >= s.dur);
-  p.shots = p.shots.filter(s => s.age < s.dur);
-  for (const s of landed) p.land(s);
+  if (p.shots.some(s => s.age >= s.dur)) {
+    const landed = p.shots.filter(s => s.age >= s.dur);
+    p.shots = p.shots.filter(s => s.age < s.dur);
+    for (const s of landed) p.land(s);
+  }
 
   for (const g of p.gore) {
     g.age += dt;
@@ -209,17 +212,18 @@ export function step(p, dt) {
       g.spin *= .5;
     }
   }
-  p.gore = p.gore.filter(g => g.age < g.life);
+  expire(p.gore);
+  const puffDrag = Math.exp(-dt * 3.2);
   for (const d of p.puffs) {
     d.age += dt;
     d.x += d.vx * dt;
     d.y += d.vy * dt;
-    d.vx *= Math.exp(-dt * 3.2);
-    d.vy *= Math.exp(-dt * 3.2);
+    d.vx *= puffDrag;
+    d.vy *= puffDrag;
   }
-  p.puffs = p.puffs.filter(d => d.age < d.life);
+  expire(p.puffs);
   for (const s of p.stains) s.age += dt;
-  p.stains = p.stains.filter(s => s.age < s.life);
+  expire(p.stains);
 
   for (const b of p.corpses) {
     if (b.dissolve) b.age += dt;
@@ -248,7 +252,7 @@ export function step(p, dt) {
       p.burst(b.x, b.y, b.u.color, 14, .35);
     }
   }
-  p.corpses = p.corpses.filter(b => b.age < b.life);
+  expire(p.corpses);
 
   // Recoil spring, hit flash and a blood trail from badly wounded enemies.
   const frozen = p.run?.ice > 0;

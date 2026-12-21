@@ -6,6 +6,47 @@ import { hitPose } from '../client/animations/boss-scene.js';
 import { castRig } from '../client/animations/wizard.js';
 import { castCamera, strikeTime } from '../client/animations/choreography.js';
 import { reaction, spiral } from '../client/animations/reactions.js';
+import { drawCast } from '../client/animations/cinematic.js';
+import { expire } from '../client/animations/lifetime.js';
+
+test('effect cleanup keeps delayed particles, drawing order and live object references', () => {
+  const items = [-.4, .1, .2, .5, .7, .9].map((age, i) => ({age, life: i % 2 ? .1 : .9}));
+  const [delayed,,first,,second] = items;
+  expire(items);
+  assert.deepEqual(items, [delayed, first, second]);
+  assert.equal(items[1], first);
+  expire(items, .7);
+  assert.deepEqual(items, [delayed, first]);
+  expire(items, 0);
+  assert.deepEqual(items, [delayed]);
+});
+
+test('only identical, opaque solo frames can reuse the displayed cinematic', () => {
+  let draws = 0;
+  const clip = {age: .5, duration: 1, paintedAt: .5, view: {bank: 0, zoom: 1}};
+  const g = {
+    cinema: clip, canvas: {width: 1600, height: 900},
+    castLayer: {c: {canvas: {width: 1120}}},
+    c: {drawImage() { draws++; }},
+    group() {}, end() {}, fade(alpha, paint) { paint(); }
+  };
+  drawCast(g);
+  clip.age += .005;
+  drawCast(g);
+  assert.equal(draws, 1);
+  g.canvas.width = 1920;
+  drawCast(g);
+  assert.equal(draws, 2, 'resizing clears the visible canvas');
+  clip.exit = .05;
+  drawCast(g);
+  drawCast(g);
+  assert.equal(draws, 4, 'a skip fades into the live scene on every display frame');
+  clip.compact = true;
+  g.castLayer.c.canvas.width = 416;
+  drawCast(g);
+  drawCast(g);
+  assert.equal(draws, 6, 'competitive overlays must be composited on every frame');
+});
 
 function game(opts={}) {
   const canvas = {getContext:()=>({}),setAttribute(){}};

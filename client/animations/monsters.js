@@ -3,6 +3,7 @@
 import { sin, cos, clamp, PI, TAU, CX, CY } from '../../engine/math.js';
 import { lathe, tube, blade, join, mesh, curve, taper, rotX, rotY, rotZ, about, add, rgb, render, flame, skin } from './mesh.js';
 import { ATLAS } from '../paint.js';
+import { skinHues } from '../records.js';
 import { GAIT, stride } from './impact.js';
 import { rimLight } from './lighting.js';
 
@@ -270,11 +271,11 @@ function sheet(type, ctx) {
   if (!name || typeof Image === 'undefined') return null;
   let s = sheets[name];
   if (!s) {
-    s = sheets[name] = { ready: false };
+    s = sheets[name] = { name, ready: false };
     const img = new Image();
     img.src = `/art/models/${name}.webp`;
     // Kept as a bitmap so every frame is decoded up front: an <img> decodes regions lazily, a ~30 ms stall the first time a clip plays.
-    Promise.all([import(`/art/models/${name}.js`), img.decode().then(() => globalThis.createImageBitmap ? createImageBitmap(img).catch(() => img) : img)])
+    s.loading = Promise.all([import(`/art/models/${name}.js`), img.decode().then(() => globalThis.createImageBitmap ? createImageBitmap(img).catch(() => img) : img)])
       .then(([layout, img]) => {
         // One invisible pixel on the arena canvas sends the sheet to the GPU now, not on its first visible frame.
         ctx.save();
@@ -288,8 +289,62 @@ function sheet(type, ctx) {
 }
 // Loads every sheet on the title screen, so no foe's first entrance or death stalls a fight while its sheet decodes and uploads.
 // shortcut: needs ~210 MB of decoded sheets, so only where the browser reports 4 GB or more; elsewhere sheets still load on first sight.
-export function preloadModels(ctx) {
-  if (navigator.deviceMemory >= 4) for (const type in MODELS) sheet(type, ctx);
+export async function preloadModels(ctx, signal) {
+  if (!(navigator.deviceMemory >= 4)) return;
+  // Two decoders, starting with the first arena. A model needed in play can
+  // still start immediately through sheet(), even if it hasn't been queued.
+  const queue = ['hero', 'basic', 'fast', 'tank', 'splitter', 'evolver', 'miniboss', 'boss'];
+  async function loadNext() {
+    while (queue.length && !signal?.aborted) {
+      const type = queue.shift();
+      sheet(type, ctx);
+      await sheets[MODELS[type]]?.loading;
+    }
+  }
+  await Promise.all([loadNext(), loadNext()]);
+}
+
+// A single atlas can exceed the browser's entire pending canvas image
+// budget. Pin only the current poses in draw calls, at native resolution.
+// Reuse the same tinted tile through every blend of a wizard animation.
+const tiles = new Map();
+const TILE_BYTES = (globalThis.navigator?.deviceMemory < 4 ? 6 : 16) * 1024 * 1024;
+let usedBytes = 0;
+function drawPose(ctx, s, n, width, skin = 0) {
+  const { size, cols } = s;
+  const x = n % cols * size, y = Math.floor(n / cols) * size;
+  const key = s.name + '/' + n + '/' + skin;
+  let tile = tiles.get(key);
+  if (tile) {
+    tiles.delete(key);
+  } else {
+    usedBytes += size * size * 4;
+    while (usedBytes > TILE_BYTES && tiles.size) {
+      const oldest = tiles.keys().next().value;
+      const evicted = tiles.get(oldest);
+      usedBytes -= evicted.width * evicted.height * 4;
+      tiles.delete(oldest);
+      if (evicted.width === size) tile = evicted;
+    }
+    if (!tile) {
+      tile = document.createElement('canvas');
+      tile.width = tile.height = size;
+    }
+    const c = tile.getContext('2d');
+    // Recycled tiles can be a different pose or skin. Replace transparent
+    // pixels too, otherwise the previous silhouette would show through.
+    c.clearRect(0, 0, size, size);
+    c.filter = skin ? 'hue-rotate(' + skinHues[skin] + 'deg)' : 'none';
+    c.drawImage(s.img, x, y, size, size, 0, 0, size, size);
+    tile.oncontextlost = () => {
+      if (tiles.get(key) === tile) {
+        tiles.delete(key);
+        usedBytes -= size * size * 4;
+      }
+    };
+  }
+  tiles.set(key, tile);
+  ctx.drawImage(tile, -width / 2, -width * s.feet, width, width);
 }
 // Frame position in clip c at phase (0-1): [frame, next frame, blend]. Loops wrap the last frame into the first,
 // forward-and-back clips (idle slices with no true repeat) bounce at both ends, one-shots hold their last frame.
@@ -316,7 +371,7 @@ export function drawHero3d(p, clip, phase, loop, x, feet, h, flip) {
     if (a < .05) continue;
     ctx.globalAlpha *= a;
     const n = c.start + i;
-    ctx.drawImage(s.img, n % s.cols * s.size, Math.floor(n / s.cols) * s.size, s.size, s.size, -D / 2, -D * s.feet, D, D);
+    drawPose(ctx, s, n, D, p.book?.skin);
     ctx.globalAlpha /= a;
   }
   ctx.restore();
@@ -347,7 +402,7 @@ function drawBaked(p, s, u, x, y, w, o) {
   const frame = (i, a) => {
     ctx.globalAlpha *= a;
     const n = base + i;
-    ctx.drawImage(s.img, n % s.cols * s.size, Math.floor(n / s.cols) * s.size, s.size, s.size, -D / 2, -D * s.feet, D, D);
+    drawPose(ctx, s, n, D);
     ctx.globalAlpha /= a;
   };
   // Only the near-still idle cross-fades; blending a moving body's frames shows two bodies, so motion cuts cleanly.
