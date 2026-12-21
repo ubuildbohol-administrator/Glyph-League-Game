@@ -7,3 +7,5 @@ node_modules/
 dist/
 .vercel/
 .claude/
+illustrations/trailer-stills/
+illustrations/trailer-score.wav

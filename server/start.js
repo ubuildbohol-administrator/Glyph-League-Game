@@ -16,11 +16,12 @@ const mime = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ttf': 'font/ttf',
-  '.css': 'text/css; charset=utf-8'
+  '.css': 'text/css; charset=utf-8',
+  '.mp4': 'video/mp4'
 };
 const staticFile = async path => {
   const file = path === '/' ? 'index.html' : path.slice(1);
-  if (!/^(?:index\.html|favicon\.svg|(?:client|engine|art|styles|fonts)\/[a-zA-Z0-9_\/-]+\.(?:js|css|svg|png|webp|ttf))$/.test(file)) return new Response('Not found', {
+  if (!/^(?:index\.html|favicon\.svg|(?:client|engine|art|styles|fonts|trailer)\/[a-zA-Z0-9_\/-]+\.(?:js|css|svg|png|webp|ttf|html|mp4))$/.test(file)) return new Response('Not found', {
     status: 404
   });
   const base = file === 'index.html' ? join(root, 'portable') : /^(client|engine)\//.test(file) ? root : join(root, 'public');

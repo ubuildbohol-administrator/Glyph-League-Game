@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glyph · Trailer</title>
+<link rel="icon" href="/favicon.svg">
+<style>
+  @font-face { font-family: Jost; src: url("/fonts/Jost.ttf"); }
+  @font-face { font-family: JostBold; src: url("/fonts/JostBold.ttf"); }
+  @font-face { font-family: Crown; src: url("/fonts/Crown.ttf"); }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video, canvas { width: 100vw; height: 100vh; object-fit: contain; display: block; }
+  canvas { position: fixed; inset: 0; }
+</style>
+</head>
+<body>
+<!-- The film as recorded by illustrations/trailer.mjs; ?capture shows the live canvas it is drawn from instead. -->
+<video src="glyph-trailer.mp4" controls playsinline preload="auto" aria-label="Glyph cinematic trailer"></video>
+<canvas id="film" width="1920" height="1080" hidden></canvas>
+<script type="module" src="./trailer.js"></script>
+</body>
+</html>
