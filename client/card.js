@@ -32,7 +32,8 @@ function emblem(p, x, y, r, tier, icon) {
   p.icon(icon, x, y, r * .72, metal, Math.max(1.6, r * .05));
 }
 
-export function lossCard(game, name = '') {
+// screen: the in-game death summary, which keeps the bottom right free for its buttons.
+export function lossCard(game, name = '', { screen = false, note = '' } = {}) {
   const r = game.run, stage = STAGES[r.level];
   const { stats, earned, headline } = medals(r);
   const canvas = document.createElement('canvas');
@@ -47,7 +48,7 @@ export function lossCard(game, name = '') {
   // Backdrop and the guardian, posed as in its entrance scene.
   sky(p, stage, .55, col);
   if (boss) {
-    const s = { boss: { ...boss, jump: null, poseCache: null, baked: null, fx3d: null, fxFrozenAt: null, fxp: 0, fxFlash: 0 }, outcome: 'enter', level: r.level };
+    const s = { boss: { ...boss, jump: null, poseCache: null, baked: null, fx3d: null, fxFrozenAt: null, fxp: 0, fxFlash: 0 }, outcome: 'enter', level: r.level, age: 1.2 };
     p.fade(.92, () => guardian(p, s, .5, 1340, 700, 640, .55, 0, -.25));
   }
   p.rect(0, 0, 1600, 900, p.linear(0, 0, 0, 900, '#02061000', '#02061000', '#020610cc'));
@@ -103,6 +104,7 @@ export function lossCard(game, name = '') {
   p.text('GLYPH', 1530, 84, 46, GOLD, 'Crown', 'right');
   p.caps(outcome + '  ·  Level ' + stage.numeral + '  ·  ' + stage.name, 1530, 128, 17, r.state === 'lost' ? '#ffb39c' : '#a8f5da', 3, 'right');
   if (r.state === 'lost' && r.killer) p.caps('Slain by ' + r.killer, 1530, 160, 15, DIM, 3, 'right');
+  if (note) p.text(note, 1530, 200, 22, '#ffc1ab', 'JostBold', 'right');
 
   // Bottom stats bar.
   p.rect(0, 780, 1600, 120, p.linear(0, 780, 0, 900, '#050c1cf0', '#02060ffa'));
@@ -119,7 +121,7 @@ export function lossCard(game, name = '') {
     x += 92 + p.width(value, 40, 'JostBold');
   }
   const daily = game.ranked && game.ticket?.day ? 'Daily #' + dailyNumber(game.ticket.day) + '  ·  ' : '';
-  p.caps(daily + (name ? name + '  ·  ' : '') + (globalThis.location?.host || 'Glyph'), 1530, 850, 17, GOLD, 3, 'right');
+  if (!screen) p.caps(daily + (name ? name + '  ·  ' : '') + (globalThis.location?.host || 'Glyph'), 1530, 850, 17, GOLD, 3, 'right');
   return canvas;
 }
 

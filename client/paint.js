@@ -42,6 +42,8 @@ const GLYPHS = {
 };
 const ICONS = {};
 const WIDTHS = new Map();
+// Font faces known to be loaded; document.fonts.check is too slow to ask on every label, every frame.
+const READY = new Set();
 const remember = (map, key, make, limit) => {
   let v = map.get(key);
   if (v === undefined) {
@@ -188,7 +190,9 @@ export class Painter {
         return spacing ? [...String(str)].reduce((n, a) => n + c.measureText(a).width + spacing, 0) - spacing : c.measureText(String(str)).width;
       };
     // Until the web font arrives, measure live so fallback widths are not remembered.
-    return document.fonts.check(size + 'px ' + font) ? remember(WIDTHS, size + font + spacing + '|' + str, measure, 3000) : measure();
+    const face = size + 'px ' + font;
+    if (!READY.has(face) && document.fonts.check(face)) READY.add(face);
+    return READY.has(face) ? remember(WIDTHS, size + font + spacing + '|' + str, measure, 3000) : measure();
   }
 
   text(str, x, y, size, col = WHITE, font = 'Jost', align = 'center', spacing = 0) {

@@ -3,6 +3,7 @@ import { STAGES, relicsFor } from '../engine/catalog.js';
 import { DIM, GOLD, MINT, IVORY, WHITE } from './paint.js';
 import { Interface, numeral } from './interface.js';
 import { scoreLine } from '../engine/match.js';
+import { lossCard } from './card.js';
 
 // What the player nearly managed, to pull them into one more try.
 export function nearMiss(r) {
@@ -97,7 +98,22 @@ export class Screens extends Interface {
     this.link('home', 'Title screen', 800, 714, 'left', 22);
   }
 
+  // Death summary: the medal card itself, with retry and share over its bottom bar.
+  drawDefeat(r) {
+    if (this.defeatCard?.run !== r || this.defeatCard.score !== r.score) this.defeatCard = { run: r, score: r.score, canvas: lossCard(this, '', { screen: true, note: nearMiss(r) }) };
+    this.drawStage();
+    this.fade(this.opts.low ? 1 : ease(this.since * 3), () => {
+      this.c.drawImage(this.defeatCard.canvas, 0, 0, 1600, 900);
+      this.link('home', 'Home', 92, 42, 'left', 18);
+      this.link('board', 'Leaderboard', 262, 42, 'trophy', 18);
+      if (this.ranked) this.text(this.submissionMessage, 1300, 752, 18, GOLD, 'JostBold');
+      this.action('share-result', 'Share', 1160, 840, 200, 'share', false, 'S');
+      this.action(this.ranked ? 'ranked' : 'retry', this.ranked ? this.upload === 'error' ? 'Retry save' : this.upload === 'waiting' ? 'Saving' : 'New run' : 'Retry', 1420, 840, 260, 'retry', true, 'R');
+    });
+  }
+
   drawResults() {
+    if (this.run.state === 'lost') return this.drawDefeat(this.run);
     const r = this.run,
       stage = STAGES[r.level],
       lost = r.state === 'lost',

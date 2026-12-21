@@ -450,6 +450,7 @@ export class Game extends Screens {
         } else if (key === 'enter' || key === 'r') this.choose(this.ranked ? 'ranked' : this.run.state === 'lost' ? 'retry' : 'start');
         if (key === 'escape') this.choose('home');
         if (key === 'l') this.choose('board');
+        if (key === 's' && this.run.state === 'lost') this.choose('share-result');
         break;
     }
   }

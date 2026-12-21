@@ -1,0 +1,133 @@
+// Bakes a rigged Hyper3D model (illustrations/models/<name>.glb) into a sprite sheet the game draws with drawImage,
+// so 3D characters cost no more per frame than a painting. Dev tool only: needs three and puppeteer-core plus Edge or Chrome.
+// Usage: node illustrations/bake3d.mjs ash-knight [--preview]
+// Extra clips retargeted onto the same rig (Hyper3D rodin_rigging_retarget) go in illustrations/models/<name>-clips/<id>.glb.
+// --preview writes a front-view contact sheet of every clip at 3 fps to illustrations/models/<name>-preview.webp, to choose spans.
+// Writes public/art/models/<name>.webp (frames packed in a grid: each clip's views in turn) and <name>.js (layout module).
+import { createServer } from 'node:http';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+process.chdir(fileURLToPath(new URL('../', import.meta.url)));
+const name = process.argv[2] || 'ash-knight';
+// Views turn the model left only (radians); the game mirrors them for the right, which also keeps clips that
+// swing the body around from showing their back.
+// Game state -> [Hyper3D catalog animation id (clip names contain it), start, end as shares of the clip, fps].
+// No catalog clip swings a sword, so the knight's strike is the overhead swing of a golf drive (only its front-facing second half);
+// the idle is the front-facing offensive stance. Slow clips bake at 10 fps; the game cross-fades between frames.
+const SPEC = {
+  'ash-knight': {
+    clips: { idle: ['human_000040', 0, .2, 10], walk: ['human_000089', 0, 1, 15], attack: ['human_000023', .5, .95, 10], jump: ['human_000171', 0, 1, 15] }, size: 320, views: [-.55, 0], pitch: .34
+  }
+};
+const preview = process.argv.includes('--preview');
+const spec = SPEC[name];
+if (!spec) throw new Error('No bake spec for ' + name);
+
+const browsers = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
+const executablePath = browsers.find(existsSync);
+if (!executablePath) throw new Error('Install Edge or Chrome to bake 3D sprites.');
+
+// The three package is served whole so the loader's relative imports resolve.
+const files = { '/model.glb': `illustrations/models/${name}.glb` }, clipDir = `illustrations/models/${name}-clips`;
+const extra = existsSync(clipDir) ? readdirSync(clipDir).filter(f => f.endsWith('.glb')) : [];
+for (const f of extra) files['/clips/' + f] = clipDir + '/' + f;
+const page = `<!doctype html><script type="importmap">{"imports":{"three":"/three/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from '/three/examples/jsm/loaders/GLTFLoader.js';
+const spec = ${JSON.stringify(spec)}, preview = ${preview}, loader = new GLTFLoader();
+const gltf = await loader.loadAsync('/model.glb');
+for (const f of ${JSON.stringify(extra)}) gltf.animations.push(...(await loader.loadAsync('/clips/' + f)).animations);
+const scene = new THREE.Scene(), root = gltf.scene;
+scene.add(root);
+// Match the game's key light (upper left, toward the viewer) with a warm rim from behind.
+scene.add(new THREE.HemisphereLight(0xd8d0ff, 0x2a1810, 1.3));
+const key = new THREE.DirectionalLight(0xfff1dc, 2.6); key.position.set(-.45, .6, .65); scene.add(key);
+const rim = new THREE.DirectionalLight(0xff6a2a, 1.8); rim.position.set(.5, .3, -.8); scene.add(rim);
+// Feet on y = 0, one unit tall, so the game can size frames like its other monsters.
+const box = new THREE.Box3().setFromObject(root), height = box.max.y - box.min.y;
+root.scale.setScalar(1 / height);
+root.position.set(-(box.min.x + box.max.x) / 2 / height, -box.min.y / height, -(box.min.z + box.max.z) / 2 / height);
+const camera = new THREE.OrthographicCamera(-.62, .62, .62, -.62, -10, 10);
+camera.position.set(0, .5 + Math.sin(spec.pitch), Math.cos(spec.pitch)); camera.lookAt(0, .5, 0); camera.updateMatrixWorld();
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(spec.size, spec.size); renderer.setClearColor(0, 0); renderer.outputColorSpace = THREE.SRGBColorSpace;
+// Where the feet (y = 0) and one unit of height land in a frame, so the game can stand the sprite on its shadow.
+const feet = (1 - new THREE.Vector3(0, 0, 0).project(camera).y) / 2, unit = (new THREE.Vector3(0, 1, 0).project(camera).y - new THREE.Vector3(0, 0, 0).project(camera).y) / 2;
+const mixer = new THREE.AnimationMixer(root), rows = [];
+// In preview every clip plays whole at 3 fps from the front; otherwise the spec's spans at full rate.
+const jobs = preview
+  ? gltf.animations.map(clip => ({ id: clip.name, clip, from: 0, span: Math.min(clip.duration, 30), frames: Math.min(90, Math.max(1, Math.round(clip.duration * 3))), views: [0] }))
+  : Object.entries(spec.clips).map(([id, [source, a, b, fps]]) => {
+    const clip = gltf.animations.find(c => c.name.includes(source));
+    if (!clip) throw new Error('No clip ' + source + ' in ' + gltf.animations.map(c => c.name));
+    const span = clip.duration * (b - a);
+    return { id, clip, from: clip.duration * a, span, frames: Math.max(1, Math.round(span * fps)), views: spec.views };
+  });
+const size = preview ? 160 : spec.size, total = jobs.reduce((n, j) => n + j.frames * j.views.length, 0);
+// Preview keeps one row per clip to read; the game sheet packs frames 16 to a row so no space is wasted.
+const cols = preview ? Math.max(...jobs.map(j => j.frames)) : 16;
+const sheet = document.createElement('canvas');
+sheet.width = cols * size; sheet.height = (preview ? jobs.length : Math.ceil(total / cols)) * size;
+if (sheet.width > 16384 || sheet.height > 16384) throw new Error('Sheet too large: lower fps or shorten a span');
+const g = sheet.getContext('2d');
+renderer.setSize(size, size);
+let row = 0, next = 0;
+for (const job of jobs) {
+  const start = next;
+  mixer.stopAllAction();
+  mixer.clipAction(job.clip).play();
+  for (const yaw of job.views) {
+    console.log('baking', job.id, 'view', yaw);
+    await new Promise(r => setTimeout(r));
+    for (let f = 0; f < job.frames; f++) {
+      mixer.setTime(job.from + f / job.frames * job.span);
+      root.rotation.y = yaw;
+      renderer.render(scene, camera);
+      const at = preview ? [f, row] : [next % cols, Math.floor(next / cols)];
+      next++;
+      g.drawImage(renderer.domElement, at[0] * size, at[1] * size);
+      if (preview) { g.fillStyle = '#fff'; g.font = '12px sans-serif'; g.fillText((f / job.frames).toFixed(2), f * size + 4, row * size + 14); }
+    }
+    if (preview) { g.fillStyle = '#ff0'; g.fillText(job.id, 4, row * size + 28); }
+    row++;
+  }
+  rows.push({ clip: job.id, source: job.clip.name, start, frames: job.frames, duration: job.span });
+}
+window.baked = { data: sheet.toDataURL('image/webp', preview ? .8 : .9), layout: { size, cols, views: spec.views, feet, unit, clips: rows } };
+</script>`;
+
+const server = createServer((req, res) => {
+  const path = req.url.split('?')[0];
+  if (path === '/') return res.writeHead(200, { 'content-type': 'text/html' }).end(page);
+  const file = files[path] || (path.startsWith('/three/') && !path.includes('..') ? 'node_modules' + path : null);
+  if (!file || !existsSync(file)) return console.error('404', path), res.writeHead(404).end();
+  res.writeHead(200, { 'content-type': path.endsWith('.js') ? 'text/javascript' : 'model/gltf-binary' }).end(readFileSync(file));
+}).listen(0, '127.0.0.1');
+await new Promise(r => server.once('listening', r));
+
+const browser = await puppeteer.launch({ executablePath, headless: true, protocolTimeout: 1800000, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+try {
+  const tab = await browser.newPage();
+  tab.on('pageerror', e => console.error(e));
+  tab.on('console', m => console.log(m.text()));
+  await tab.goto(`http://127.0.0.1:${server.address().port}/`);
+  await tab.waitForFunction('window.baked', { timeout: 600000 });
+  const { data, layout } = await tab.evaluate(() => window.baked);
+  if (preview) {
+    writeFileSync(`illustrations/models/${name}-preview.webp`, Buffer.from(data.split(',')[1], 'base64'));
+    console.log('preview', layout.clips.map(c => c.source).join(', '));
+    process.exitCode = 0;
+  } else {
+  mkdirSync('public/art/models', { recursive: true });
+  writeFileSync(`public/art/models/${name}.webp`, Buffer.from(data.split(',')[1], 'base64'));
+  writeFileSync(`public/art/models/${name}.js`, `// Generated by illustrations/bake3d.mjs.\nexport default ${JSON.stringify(layout)};\n`);
+  console.log(name, layout.clips.map(c => `${c.clip}<-${c.source} ${c.frames}f`).join(', '));
+  }
+} finally {
+  await browser.close();
+  server.close();
+}

@@ -9,6 +9,18 @@ export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = a => mul(a, 1 / (Math.hypot(...a) || 1));
+// unit(cross(b - a, c - a)) without the intermediate arrays: it runs for every face, every redraw.
+function normal(a, b, c) {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2],
+    x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+}
+const grow = (box, [x, y]) => {
+  if (x < box[0]) box[0] = x;
+  if (y < box[1]) box[1] = y;
+  if (x > box[2]) box[2] = x;
+  if (y > box[3]) box[3] = y;
+};
 export const rotX = (p, a) => [p[0], p[1] * cos(a) - p[2] * sin(a), p[1] * sin(a) + p[2] * cos(a)];
 export const rotY = (p, a) => [p[0] * cos(a) + p[2] * sin(a), p[1], -p[0] * sin(a) + p[2] * cos(a)];
 export const rotZ = (p, a) => [p[0] * cos(a) - p[1] * sin(a), p[0] * sin(a) + p[1] * cos(a), p[2]];
@@ -74,7 +86,10 @@ export function skin(img, box, parts) {
   });
 }
 
-// One painted triangle: the atlas mapped onto screen points P from atlas points U, clipped a hair wide to hide seams.
+// One painted triangle: the atlas mapped onto screen points P from atlas points U, filled a hair wide to hide seams.
+// The atlas is a pattern moved by the face's affine map: one fill, with no clip (clips are slow on GPU canvases).
+const PATTERNS = new WeakMap();
+let MAP; // made on first paint: Node (tests) has no DOMMatrix
 function paint(c, img, P, U) {
   const [[x0, y0], [x1, y1], [x2, y2]] = P,
     [[u0, v0], [u1, v1], [u2, v2]] = U;
@@ -85,18 +100,17 @@ function paint(c, img, P, U) {
     a = (dx1 * dv2 - dx2 * dv1) / det, b = (dy1 * dv2 - dy2 * dv1) / det,
     k = (dx2 * du1 - dx1 * du2) / det, d = (dy2 * du1 - dy1 * du2) / det;
   const mx = (x0 + x1 + x2) / 3, my = (y0 + y1 + y2) / 3;
-  c.save();
+  let pattern = PATTERNS.get(c);
+  if (pattern?.img !== img) PATTERNS.set(c, pattern = { img, fill: c.createPattern(img, 'no-repeat') });
+  MAP ??= new DOMMatrix(); MAP.a = a; MAP.b = b; MAP.c = k; MAP.d = d; MAP.e = x0 - a * u0 - k * v0; MAP.f = y0 - b * u0 - d * v0;
+  pattern.fill.setTransform(MAP);
+  c.fillStyle = pattern.fill;
   c.beginPath();
   for (const [x, y] of P) {
     const l = Math.hypot(x - mx, y - my) || 1;
     c.lineTo(x + (x - mx) / l * .8, y + (y - my) / l * .8);
   }
-  c.clip();
-  c.transform(a, b, k, d, x0 - a * u0 - k * v0, y0 - b * u0 - d * v0);
-  const sx = Math.max(0, Math.floor(Math.min(u0, u1, u2)) - 1), sy = Math.max(0, Math.floor(Math.min(v0, v1, v2)) - 1),
-    ex = Math.min(img.width, Math.ceil(Math.max(u0, u1, u2)) + 1), ey = Math.min(img.height, Math.ceil(Math.max(v0, v1, v2)) + 1);
-  if (ex > sx && ey > sy) c.drawImage(img, sx, sy, ex - sx, ey - sy, sx, sy, ex - sx, ey - sy);
-  c.restore();
+  c.fill();
 }
 
 // Appends mesh n to m. A face's e: 'hot' always glows, 'crack' glows by the render's glow amount.
@@ -154,7 +168,9 @@ const LIGHT = unit([-.45, .6, .65]),
    o: x, y the ground point on screen; w pixels per unit; pitch camera tilt; F camera distance;
       rim, hot [r,g,b]; glow 0..1 for 'crack' faces; flash 0..1 to white; char 0..1 to burnt;
       shadow to cast one on the floor; shatter 0..1 to blow the plates apart; fog height below which faces darken.
+   box, if given, receives [x0, y0, x1, y1]: the screen area the faces and shadow cover.
    Returns at(world point) -> [x, y] on screen, for eyes, mouths and effects. */
+const COL = [0, 0, 0];
 export function render(p, parts, o) {
   const c = p.c,
     pitch = o.pitch ?? .34,
@@ -173,8 +189,20 @@ export function render(p, parts, o) {
   for (const [m, T, sk] of parts) {
     const v = m.v.map(T);
     const camera = o.shatter ? null : pitch ? v.map(cam) : v;
-    const projected = camera && camera.map(project);
-    for (const [fi, f] of m.f.entries()) {
+    const projected = camera && camera.map(project),
+      least = (detail > 1 ? 1 : 1.6) / px;
+    for (let fi = 0; fi < m.f.length; fi++) {
+      const f = m.f[fi], idx = f.i;
+      // Measure the face from shared projected corners first: most faces too small to see then cost no arrays.
+      if (projected) {
+        let area = 0;
+        for (let i = 0, j = idx.length - 1; i < idx.length; j = i++) area += projected[idx[j]][0] * projected[idx[i]][1] - projected[idx[i]][0] * projected[idx[j]][1];
+        area = Math.abs(area) * .5;
+        if (area < least) continue;
+        const pts = idx.map(k => v[k]), tint = sk?.tint[fi];
+        faces.push({ area, screen: idx.map(k => projected[k]), view: !pitch ? pts : idx.map(k => camera[k]), world: pts, c: tint || f.c, art: !!tint, e: f.e, uv: detail && o.skin && sk && idx.map(k => sk.uv[k]) });
+        continue;
+      }
       let pts = f.i.map(k => v[k]);
       if (o.shatter) {
         const mid = mul(pts.reduce(add), 1 / pts.length),
@@ -213,18 +241,23 @@ export function render(p, parts, o) {
       const s = f.world.map(q => at([q[0] + Math.max(0, q[1]) * .45, 0, q[2] - Math.max(0, q[1]) * .35]));
       c.moveTo(s[0][0], s[0][1]);
       for (let k = 1; k < s.length; k++) c.lineTo(s[k][0], s[k][1]);
+      if (o.box) for (const q of s) grow(o.box, q);
     }
     c.fill('nonzero');
     c.restore();
   }
   for (const f of faces) {
     const v = f.view;
-    let n = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));
-    if (!n[0] && !n[1] && !n[2] && v[3]) n = unit(cross(sub(v[2], v[1]), sub(v[3], v[1])));
+    let n = normal(v[0], v[1], v[2]);
+    if (!n[0] && !n[1] && !n[2] && v[3]) n = normal(v[1], v[2], v[3]);
     // Two-sided lighting: light whichever side faces the viewer.
-    f.n = n[2] < 0 ? mul(n, -1) : n;
-    f.z = v.reduce((s, q) => s + q[2], 0) / v.length;
-    f.y = f.world.reduce((s, q) => s + q[1], 0) / v.length;
+    if (n[2] < 0) n[0] = -n[0], n[1] = -n[1], n[2] = -n[2];
+    f.n = n;
+    let z = 0, y = 0;
+    for (let k = 0; k < v.length; k++) z += v[k][2], y += f.world[k][1];
+    f.z = z / v.length;
+    f.y = y / v.length;
+    if (o.box) for (const q of f.screen) grow(o.box, q);
   }
   faces.sort((a, b) => a.z - b.z);
   const rim = o.rim || [120, 140, 200],
@@ -239,13 +272,17 @@ export function render(p, parts, o) {
       spec = Math.max(0, n[0] * HALF[0] + n[1] * HALF[1] + n[2] * HALF[2]) ** 24 * .6,
       fog = o.fog == null ? 1 : 1 - .85 * clamp((o.fog - f.y) / .38);
     // Art colours already carry the painter's shading, so they take the light more gently.
-    const soft = f.art ? .3 : 1;
-    let col = f.c.map((v, i) => (v * (f.art ? .34 + .7 * lit : lit) + (rim[i] * back + 255 * spec) * soft) * fog);
+    const soft = f.art ? .3 : 1,
+      shade = f.art ? .34 + .7 * lit : lit;
     const g = f.e === 'hot' ? .65 + .3 * pulse : f.e ? (o.glow || 0) * pulse : 0;
-    if (g) col = col.map((v, i) => v + (hot[i] - v) * g);
-    if (o.char) col = col.map((v, i) => v + (CHAR[i] - v) * o.char);
-    if (o.flash) col = col.map(v => v + (255 - v) * o.flash);
-    c.fillStyle = c.strokeStyle = 'rgb(' + col.map(v => Math.round(clamp(v, 0, 255))).join(',') + ')';
+    for (let i = 0; i < 3; i++) {
+      let v = (f.c[i] * shade + (rim[i] * back + 255 * spec) * soft) * fog;
+      if (g) v += (hot[i] - v) * g;
+      if (o.char) v += (CHAR[i] - v) * o.char;
+      if (o.flash) v += (255 - v) * o.flash;
+      COL[i] = Math.round(clamp(v, 0, 255));
+    }
+    c.fillStyle = c.strokeStyle = 'rgb(' + COL[0] + ',' + COL[1] + ',' + COL[2] + ')';
     const s = f.screen;
     c.beginPath();
     c.moveTo(s[0][0], s[0][1]);

@@ -258,6 +258,63 @@ const cache = new Map(),
   skins = new Map();
 // Spreads new walkers' redraws across frames so no frame redraws them all at once.
 let stagger = 0;
+// Milliseconds of walker redraws allowed per frame before the rest reuse their last pose (world.js resets it).
+const BUDGET = 3;
+
+// Hyper3D models baked into sprite sheets by illustrations/bake3d.mjs: frames in a grid of s.cols, each clip's views in turn.
+// A missing clip falls back to the first row.
+// They draw as two cross-faded images, cheaper than any mesh; until a sheet loads, the mesh above stands in.
+const MODELS = { miniboss: 'ash-knight' }, sheets = {};
+function sheet(type, ctx) {
+  const name = MODELS[type];
+  if (!name || typeof Image === 'undefined') return null;
+  let s = sheets[name];
+  if (!s) {
+    s = sheets[name] = { ready: false };
+    const img = new Image();
+    img.src = `/art/models/${name}.webp`;
+    Promise.all([import(`/art/models/${name}.js`), img.decode()])
+      .then(([layout]) => {
+        // One invisible pixel on the arena canvas sends the sheet to the GPU now, not on its first visible frame.
+        ctx.save();
+        ctx.globalAlpha = .004;
+        ctx.drawImage(img, 0, 0, 1, 1, 0, 0, 1, 1);
+        ctx.restore();
+        Object.assign(s, layout.default, { img, ready: true });
+      }, () => {});
+  }
+  return s.ready ? s : null;
+}
+function drawBaked(p, s, u, x, y, w, o) {
+  const clip = u.jump ? 'jump' : u.channel > 0 ? 'attack' : o.bake ? 'walk' : 'idle',
+    row = Math.max(0, s.clips.findIndex(c => c.clip === clip)), c = s.clips[row],
+    phase = clip === 'jump' ? u.jump.progress : clip === 'attack' ? u.channel : clip === 'walk' ? stride(u) / TAU : ((u.fxFrozenAt ?? p.clock) + u.phase) / c.duration,
+    f = (phase % 1 + 1) % 1 * c.frames, f0 = Math.floor(f) % c.frames, mix = f - Math.floor(f),
+    // Same turn toward the mage as the meshes, snapped to the nearest baked view; right turns are mirrored left ones.
+    yaw = (o.yaw || 0) + .8 * Math.atan2(CX - u.x, Math.abs(CY - u.y) / .45 + 300), turn = -Math.abs(yaw),
+    view = s.views.reduce((best, v, i) => Math.abs(v - turn) < Math.abs(s.views[best] - turn) ? i : best, 0),
+    // The sheet records where the feet and one unit of height fall in a frame; .94 units matches the mesh's height.
+    W = w * (SCALE[u.type] || 1.2), D = W * .94 / s.unit, feet = y + W * .36, base = c.start + view * c.frames, ctx = p.c;
+  ctx.save();
+  ctx.translate(x, feet);
+  if (o.tilt) ctx.rotate(o.tilt);
+  if (o.roll) ctx.rotate(o.roll);
+  if (yaw > 0 && s.views[view]) ctx.scale(-1, 1);
+  ctx.globalAlpha *= o.alpha ?? 1;
+  // Hits wash the knight toward white and death chars it dark, as on the meshes; filters only run during those moments.
+  if (o.char || o.flash) ctx.filter = `brightness(${(1 + 2.2 * (o.flash || 0)) * (1 - .85 * (o.char || 0))}) saturate(${1 - .7 * (o.flash || 0)})`;
+  const frame = (i, a) => {
+    ctx.globalAlpha *= a;
+    const n = base + i;
+    ctx.drawImage(s.img, n % s.cols * s.size, Math.floor(n / s.cols) * s.size, s.size, s.size, -D / 2, -D * s.feet, D, D);
+    ctx.globalAlpha /= a;
+  };
+  frame(f0, 1);
+  // Walking loops; the strike and the leap hold their last frame instead of fading back to the first.
+  if (mix > .05) frame(clip === 'walk' || clip === 'idle' ? (f0 + 1) % c.frames : Math.min(f0 + 1, c.frames - 1), mix);
+  ctx.restore();
+  return q => [x + q[0] * W, feet - q[1] * W];
+}
 
 /* Draws u's model with its feet on the floor below (x, y), w pixels per unit.
    o: tilt (lean in radians), roll (knocked-over corpses, about the feet), flash, char, alpha, shadow,
@@ -272,14 +329,22 @@ export function drawMonster(p, u, x, y, w, o = {}) {
     if (o.char) p.whiteSprite(u.sprite,x,y,w*.91,u.x>CX,angle,o.char,'#100815');
     return;
   }
+  const baked3d = sheet(u.type, p.c);
+  if (baked3d) return drawBaked(p, baked3d, u, x, y, w, o);
   // Give guardians priority over minion poses. Movement and aiming still
   // follow the live simulation, even while a cached pose is on screen.
   // Poses refresh on a time budget (guardians 60 a second, others 30), so limbs move just as
   // smoothly at 60 Hz as at 240 Hz, and faster screens spend less per frame. Slow devices stretch it a little.
   const period = o.bake ? (u.guardian ? [1/30, 1/45, 1/60] : [1/20, 1/24, 1/30])[p.detail ?? 2] * (1 + .25 * (p.pace || 0)) : 0,
-    b = u.baked;
-  if (period && b && b.period === period && (o.flash || 0) === b.flash && p.clock >= b.clock && p.clock - b.clock < period && Math.abs(b.w - w) < w * .04) {
-    p.c.drawImage(b.canvas, x - b.ox, y - b.oy, b.W, b.H);
+    b = u.baked,
+    age = b ? p.clock - b.clock : Infinity,
+    // Once this frame's redraw budget is spent, walkers keep their pose for up to three more frames, so no one frame
+    // redraws everyone, not even the first frame after a pause or cutscene, and no walker freezes.
+    late = !u.guardian && p.bakeSpent > BUDGET && b && b.skips < 3;
+  if (period && b && b.period === period && (o.flash || 0) === b.flash && (age >= 0 && age < period || late) && Math.abs(b.w - w) < w * .04) {
+    if (!(age >= 0 && age < period)) b.skips++;
+    const [sx, sy, sw, sh] = b.src;
+    p.c.drawImage(b.canvas, sx, sy, sw, sh, x - b.ox + sx / b.k, y - b.oy + sy / b.k, sw / b.k, sh / b.k);
     glint(p, b.look, x - b.x, y - b.y);
     return b.at;
   }
@@ -299,24 +364,32 @@ function bake(p, u, x, y, w, o, period) {
   const b = u.baked ??= { canvas: document.createElement('canvas') };
   const g = b.ctx ??= b.canvas.getContext('2d');
   const pw = Math.ceil(W * k), ph = Math.ceil(H * k);
+  const begun = performance.now();
   if (b.canvas.width < pw || b.canvas.height < ph) {
     b.canvas.width = Math.ceil(pw / 32) * 32;
     b.canvas.height = Math.ceil(ph / 32) * 32;
+    b.src = null;
   }
+  // Only the part the last pose covered needs clearing, and only the part this pose covers is copied out.
+  const cw = b.canvas.width, ch = b.canvas.height, last = b.src || [0, 0, cw, ch];
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, b.canvas.width, b.canvas.height);
+  g.clearRect(...last);
   g.setTransform(k, 0, 0, k, (ox - x) * k, (oy - y) * k);
   p.c = g;
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
   let look;
   try {
-    look = model(p, u, x, y, w, o, true);
+    look = model(p, u, x, y, w, { ...o, box }, true);
     if (p.detail) rimLight(g, x, y, w * (SCALE[u.type] || 1.2), CX - u.x, CY - u.y);
   } finally {
     p.c = main;
   }
+  const sx = Math.max(0, Math.floor((box[0] - x + ox) * k) - 3), sy = Math.max(0, Math.floor((box[1] - y + oy) * k) - 3),
+    src = box[0] > box[2] ? [0, 0, 1, 1] : [sx, sy, Math.min(cw, Math.ceil((box[2] - x + ox) * k) + 3) - sx, Math.min(ch, Math.ceil((box[3] - y + oy) * k) + 3) - sy];
   // A new or changed cadence starts at the next stagger slot, so walkers never all redraw on one frame.
-  Object.assign(b, { clock: b.period === period ? p.clock : p.clock - (stagger++ % 4) * period / 4, period, flash: o.flash || 0, w, x, y, ox, oy, W: b.canvas.width / k, H: b.canvas.height / k, at: look.at, look });
-  main.drawImage(b.canvas, x - ox, y - oy, b.W, b.H);
+  Object.assign(b, { clock: b.period === period ? p.clock : p.clock - (stagger++ % 4) * period / 4, period, flash: o.flash || 0, w, x, y, ox, oy, k, src, skips: 0, at: look.at, look });
+  p.bakeSpent = (p.bakeSpent || 0) + performance.now() - begun;
+  main.drawImage(b.canvas, src[0], src[1], src[2], src[3], x - ox + src[0] / k, y - oy + src[1] / k, src[2] / k, src[3] / k);
   glint(p, look, 0, 0);
   return look.at;
 }
@@ -365,6 +438,7 @@ function model(p, u, x, y, w, o, quiet = false) {
     y: y + w * .36,
     w,
     shadow: o.shadow ?? true,
+    box: o.box,
     flash: o.flash,
     char: o.char,
     alpha: o.alpha,

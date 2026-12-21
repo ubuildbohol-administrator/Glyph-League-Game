@@ -9,9 +9,14 @@
   "scripts": {
     "start": "node server/start.js",
     "test": "node --test tests/league.test.js tests/portable.test.js tests/expedition.test.js tests/bosses.test.js tests/cinematic.test.js tests/daily.test.js tests/social.test.js",
-    "art": "node illustrations/export.mjs"
+    "art": "node illustrations/export.mjs",
+    "bake3d": "node illustrations/bake3d.mjs"
   },
   "dependencies": {
     "postgres": "^3.4.11"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.3.0",
+    "three": "^0.187.0"
   }
 }

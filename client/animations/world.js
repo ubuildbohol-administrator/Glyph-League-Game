@@ -73,6 +73,7 @@ export class Arena extends BattleFX {
   }
 
   drawStage(scale = 1) {
+    this.bakeSpent = 0;
     const c = this.c,
       t = this.clock,
       r = this.run,
