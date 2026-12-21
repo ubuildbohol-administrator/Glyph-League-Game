@@ -15,6 +15,8 @@ const landing=.405, contact=.64;
 // Only outcomes reported by the simulation can start a strike. Never
 // predict damage during a channel that the player could still interrupt.
 export function beginBossScene(g,u,outcome,lost=0) {
+  // The share card poses the last guardian faced, even when cutscenes are off.
+  if(u.guardian) g.lastBoss=u;
   if(!u.guardian || g.opts.low || g.opts.cinematics===false || g.passive) return false;
   const defeat=outcome==='defeat', ending=defeat && g.run.state!=='active';
   // The run is already scored when the boss falls, so only a duel keeps the finale small.
@@ -54,7 +56,7 @@ export function bossSound(g,s,before,t) {
   }
 }
 
-function sky(p,stage,t,col) {
+export function sky(p,stage,t,col) {
   p.rect(0,0,1600,900,'#030412');
   const w=1740+95*t;
   p.fade(.47,()=>p.c.drawImage(p.images[stage.key],800-w/2,-59,w,w*9/16));
@@ -89,7 +91,7 @@ function portal(p,x,y,r,t,col) {
   }
 }
 
-function guardian(p,s,t,x,feet,size,raise,slam,twist) {
+export function guardian(p,s,t,x,feet,size,raise,slam,twist) {
   const u=s.boss, col=u.signature.color;
   size*=u.anchored?1.055:.82;
   p.glow(x,feet-size*.56,size*.93,col,.66);

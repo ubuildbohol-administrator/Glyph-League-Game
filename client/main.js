@@ -1,6 +1,31 @@
 import { Expedition, schools } from '../engine/expedition.js';
 import { journal, record, shareText } from './records.js';
-import { snapshot } from './card.js';
+
+// Smooth motion at any refresh rate: the simulation steps at 60 Hz, and each drawn frame shows
+// every foe part way between its last two steps (one step behind, never guessed ahead).
+const MOVING = ['x', 'y', 'r'], RISING = ['age', 'walk', 'channel'];
+function remember(run) {
+  for (const u of run.units) u.prev = [u.x, u.y, u.r, u.age, u.walk, u.channel];
+  run.prevElapsed = run.elapsed;
+}
+export function blend(run, k) {
+  const saved = [];
+  for (const u of run.units) {
+    const p = u.prev;
+    if (!p) continue;
+    saved.push(u, u.x, u.y, u.r, u.age, u.walk, u.channel);
+    // A jump of more than 90 px is a teleport (surfacing, a landing): show it at once.
+    if ((u.x - p[0]) ** 2 + (u.y - p[1]) ** 2 < 8100) MOVING.forEach((f, i) => u[f] = p[i] + (u[f] - p[i]) * k);
+    // Counters that reset (a charge that fired) must not sweep backwards.
+    RISING.forEach((f, i) => { if (u[f] >= p[i + 3]) u[f] = p[i + 3] + (u[f] - p[i + 3]) * k; });
+  }
+  const elapsed = run.elapsed;
+  if (run.prevElapsed != null && elapsed >= run.prevElapsed) run.elapsed = run.prevElapsed + (elapsed - run.prevElapsed) * k;
+  return () => {
+    for (let i = 0; i < saved.length; i += 7) Object.assign(saved[i], { x: saved[i + 1], y: saved[i + 2], r: saved[i + 3], age: saved[i + 4], walk: saved[i + 5], channel: saved[i + 6] });
+    run.elapsed = elapsed;
+  };
+}
 import { advanceCast, drawCast } from './animations/cinematic.js';
 import { Screens } from './screens.js';
 import { Orchestra } from './audio.js';
@@ -67,11 +92,6 @@ export class Game extends Screens {
   }
 
   change(screen) {
-    // The first outro frame is the arena without the HUD: keep it for the loss card.
-    if (screen === 'outro') {
-      this.lastFrame = null;
-      this.wantShot = this.run?.state === 'lost';
-    }
     this.screen = screen;
     this.since = 0;
     this.hover = '';
@@ -283,7 +303,7 @@ export class Game extends Screens {
         this.introTime = Math.min(this.introTime, 1.1);
         return;
       case 'share-result': {
-        if (this.run.state === 'lost' && this.view?.shareCard) return this.view.shareCard();
+        if (this.view?.shareCard) return this.view.shareCard();
         const text = shareText(this);
         const copy = () => navigator.clipboard?.writeText(text).then(() => this.view?.message('Result copied. Paste it anywhere.'));
         // A cancelled share sheet rejects; that is not an error worth showing.
@@ -486,6 +506,7 @@ export class Game extends Screens {
       this.remainder += dt * HZ;
       while (this.remainder >= 1 && run.state === 'active') {
         if (run.pendingRound) this.resetEffects();
+        remember(run);
         run.update(1 / HZ);
         this.tick++;
         if (this.race && this.tick % HZ === 0) this.splits.push(run.score);
@@ -533,11 +554,16 @@ export class Game extends Screens {
       case 'play': {
         const clip = this.cinema;
         const t = clip && clip.age / clip.duration;
-        if (!clip || clip.compact || t < .115 || t > .81 || clip.exit != null) {
-          this.drawStage();
-          this.drawHUD();
+        const restore = this.run.state === 'active' ? blend(this.run, clamp(this.remainder)) : null;
+        try {
+          if (!clip || clip.compact || t < .115 || t > .81 || clip.exit != null) {
+            this.drawStage();
+            this.drawHUD();
+          }
+          if (clip && !clip.compact) drawCast(this);
+        } finally {
+          restore?.();
         }
-        if (clip && !clip.compact) drawCast(this);
         break;
       }
       case 'pause':
@@ -545,10 +571,6 @@ export class Game extends Screens {
         break;
       case 'outro':
         this.drawStage(this.opts.low ? 1 : 1 + clamp(this.since) * .1);
-        if (this.wantShot) {
-          this.lastFrame = snapshot(this.canvas);
-          this.wantShot = false;
-        }
         this.fade(clamp((this.since - .4) * 1.24) * .78, () => this.rect(0, 0, 1600, 900, '#071220'));
         break;
       case 'result':

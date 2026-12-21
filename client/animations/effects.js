@@ -26,6 +26,7 @@ export class BattleFX extends Painter {
 
   resetEffects() {
     this.cinema = null;
+    this.lastBoss = null;
     this.finale = false;
     this.reaction = null;
     this.landing = null;

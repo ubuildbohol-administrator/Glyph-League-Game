@@ -458,7 +458,7 @@ export class Lobby {
     if (this.cardUrl) URL.revokeObjectURL(this.cardUrl);
     this.cardUrl = URL.createObjectURL(blob);
     this.cardFile = new File([blob], 'glyph-last-stand.jpg', { type: 'image/jpeg' });
-    this.frame('card', 'Share your last stand', `<img class="card-preview" src="${this.cardUrl}" alt="Your run: the arena where you fell, your words per minute, accuracy and score.">
+    this.frame('card', 'Share your run', `<img class="card-preview" src="${this.cardUrl}" alt="Your run: the guardian you faced, your medals and your typing speed.">
       <div class="actions">${buttons('card-share', 'Share', 'gold')}${buttons('card-save', 'Save image', 'outline')}</div>`, 'Glyph');
   }
 
