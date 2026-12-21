@@ -54,6 +54,8 @@ export class Run {
     this.mistake = false;
     this.king = false;
     this.reason = '';
+    // Display only: the foe that struck the final blow, for the loss card.
+    this.killer = '';
     this.bossTime = 0;
     this.credited = 0;
     this.fallen = false;
@@ -479,6 +481,7 @@ export class Run {
               this.invuln = .9;
               this.notify('smite', { u, lost });
               if (this.hp === 0) {
+                this.killer = u.name;
                 this.finish('lost');
                 return;
               }
@@ -523,6 +526,7 @@ export class Run {
       this.streak = 0;
       this.notify('hurt', { u, lost });
       if (this.hp <= 0) {
+        this.killer = u.name;
         this.finish('lost');
         return;
       }

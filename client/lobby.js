@@ -6,11 +6,30 @@ import { portrait } from './animations/burrow.js';
 import { Duel } from './duel.js';
 import { signatures } from '../engine/bosses.js';
 import { schools } from '../engine/expedition.js';
-import { styles, challenge, saveJournal } from './records.js';
+import { styles, challenge, saveJournal, dailyNumber, untilReset, shareText } from './records.js';
+import { lossCard, cardBlob } from './card.js';
 const buttons = (key, text, style = 'link', symbol = '') => `<button type="button" class="${style}" data-action="${key}">${symbol ? icon(symbol) : ''}${text}</button>`;
 const control = (key, label, symbol) => `<button type="button" data-action="${key}" class="tool" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
+const face = (src, size = '') => src ? `<img class="face ${size}" src="${encode(src)}" alt="">` : `<span class="face ${size}">${icon('player')}</span>`;
+const peakLine = (wpm, level) => wpm == null ? 'No ranked runs yet' : 'Peak ' + wpm + ' WPM · Level ' + (STAGES[level - 1]?.numeral || level);
+const person = p => `<button type="button" class="person" data-action="who-${encode(p.name)}">${face(p.avatar)}<span><strong>${encode(p.name)}</strong><small>${peakLine(p.wpm, p.level)}</small></span></button>`;
+// Pictures are cropped to fill and re-encoded small enough for the server's limits.
+async function shrink(file, kind) {
+  const [w, h, limit] = kind === 'avatar' ? [160, 160, 16000] : [720, 240, 30000];
+  const image = await createImageBitmap(file);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const k = Math.max(w / image.width, h / image.height);
+  canvas.getContext('2d').drawImage(image, (w - image.width * k) / 2, (h - image.height * k) / 2, image.width * k, image.height * k);
+  for (let q = .86; q > .2; q -= .08) {
+    const url = canvas.toDataURL('image/jpeg', q);
+    if (url.length <= limit) return url;
+  }
+  throw new Error('That picture is too detailed. Try another one.');
+}
 const encode = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", "&#39;");
-const GRAPHICS = [['Auto', 'Auto lowers detail the moment the game would stutter and raises it back when there is room.'], ['High', 'High paints every creature in full detail.'], ['Smooth', 'Smooth keeps 3D bosses, uses painted minions and reduces particles and resolution.']];
+const GRAPHICS = [['Auto', 'Every effect and animation stays on. Auto lowers the resolution the moment the game would stutter and raises it back when there is room.'], ['High', 'High draws everything at full resolution.'], ['Smooth', 'Smooth keeps every effect and animation at a lower resolution, for slower devices and phones.']];
 const menuArt = i => `<span class="sprite s${i}" aria-hidden="true"></span>`;
 const format = n => n.toLocaleString('en-US');
 const note = 'Ranked games send in-game letters, spell actions and timing for score checks. Only your name and game statistics appear on the board.';
@@ -38,12 +57,12 @@ export class Lobby {
           <p class="sub"><i></i>Arcane Survival<i></i></p>
           <p class="tagline">Type the words. Defeat the guardians.</p>
           <div class="actions">
-            ${buttons('ranked', 'Ranked run', 'gold', 'swords')}
+            ${buttons('ranked', 'Daily challenge', 'gold', 'swords')}
             ${buttons('practice', 'Practice', 'outline', 'practice')}
             ${buttons('versus', 'Versus a friend', 'outline', 'swords')}
           </div>
           <nav>
-          ${buttons('board', 'Leaderboard', 'link', 'trophy')}<b aria-hidden="true"></b>${buttons('book', 'Spellbook', 'link', 'book')}
+          ${buttons('board', 'Leaderboard', 'link', 'trophy')}<b aria-hidden="true"></b>${buttons('players', 'Players', 'link', 'player')}<b aria-hidden="true"></b>${buttons('book', 'Spellbook', 'link', 'book')}
           </nav>
         </div>
         <footer><div id="record"></div></footer>
@@ -71,7 +90,11 @@ export class Lobby {
     });
     this.dialog.addEventListener('submit', event => {
       event.preventDefault();
-      this.sendAccount(event.target);
+      if (event.target.dataset.op === 'search') this.findPlayers(event.target);
+      else this.sendAccount(event.target);
+    });
+    this.dialog.addEventListener('change', event => {
+      if (event.target.matches('input[type=file]') && event.target.files[0]) this.setPicture(event.target.dataset.kind, event.target.files[0]);
     });
     this.dialog.addEventListener('click', e => {
       if (e.target === this.dialog && !this.pending) this.dismiss();
@@ -150,7 +173,7 @@ export class Lobby {
     const pick = clear ? (r.offers?.() ?? relicsFor(r.level)).map((item, i) => buttons('relic' + i, '<b>' + item.title + '</b> · ' + item.desc, g.selected === i ? 'chosen' : 'relic')).join('') : '';
     const action = clear ? 'next' : g.ranked ? 'ranked' : r.state === 'lost' ? 'retry' : 'start';
     const label = g.upload === 'error' ? 'Retry save' : g.upload === 'waiting' ? 'Saving…' : clear ? 'Continue' : g.ranked ? 'New run' : 'Play again';
-    this.quick.innerHTML = (g.ranked ? '<p>' + encode(g.submissionMessage) + '</p>' : '') + pick + buttons(action, label, 'gold') + '<div>' + buttons('board', 'Leaderboard') + buttons('home', 'Home') + '</div>';
+    this.quick.innerHTML = (g.ranked ? '<p>' + encode(g.submissionMessage) + '</p>' : '') + pick + buttons(action, label, 'gold') + '<div>' + buttons('board', 'Leaderboard') + buttons('share-result', 'Share') + buttons('home', 'Home') + '</div>';
   }
 
   message(text, delay = 0) {
@@ -283,6 +306,11 @@ export class Lobby {
       return;
     }
     if (code === 'versus') return this.versus();
+    if (code === 'players') return this.players();
+    if (code.startsWith('who-')) return this.profile(code.slice(4));
+    if (code === 'befriend' || code === 'unfriend') return this.befriend(code === 'befriend');
+    if (code === 'drop-avatar' || code === 'drop-banner') return this.setPicture(code.slice(5), null);
+    if (code === 'card-share' || code === 'card-save') return this.sendCard(code === 'card-share');
     if (code === 'options' || code === 'book' || code === 'practice' || code === 'board' || code === 'account') return this[code]();
     if (code === 'ranked' && g.upload === 'error') return g.submit();
     if (code === 'ranked' && this.me?.profile) return this.rankedBrief();
@@ -305,7 +333,7 @@ export class Lobby {
     const hosted = provider.kind === 'hosted';
     if (profile) {
       this.frame('account', encode(profile.name), `<p class="private">Private email</p><p class="email">${encode(email)}</p>
-        <p>${note}</p><div class="actions">${buttons('board', 'Leaderboard', 'gold', 'trophy')}
+        <p>${note}</p><div class="actions">${buttons('who-' + encode(profile.name), 'Profile & friends', 'gold', 'player')}${buttons('board', 'Leaderboard', 'outline', 'trophy')}
         ${hosted ? `<a class="outline" target="_top" href="${encode(provider.signOut)}">Sign out</a>` : buttons('logout', 'Sign out', 'outline')}</div>`, 'Player profile');
       return;
     }
@@ -353,9 +381,104 @@ export class Lobby {
     }
   }
 
+  players() {
+    const signed = !!this.me?.profile, rev = this.revision + 1;
+    this.frame('players', 'Players', `
+      <form data-op="search" class="find"><input name="q" type="search" required minlength="2" maxlength="18" placeholder="Search by player name" aria-label="Search by player name" autocomplete="off"><button type="submit" class="gold">Search</button></form>
+      <div class="error" role="alert"></div><div class="people" id="found"></div>
+      <div class="eyebrow">Friends</div>
+      <div class="people" id="friends">${signed ? '<p class="fine">Loading…</p>' : '<p class="fine">Sign in to keep a friends list.</p>'}</div>
+      ${signed ? '' : buttons('account', 'Sign in', 'outline')}`, 'Glyph league');
+    this.dialog.querySelector('input').focus();
+    if (!signed) return;
+    call('friends').then(d => {
+      if (this.revision !== rev) return;
+      this.dialog.querySelector('#friends').innerHTML = d.players.length ? d.players.map(person).join('') : '<p class="fine">No friends yet. Search for a player and add them.</p>';
+    }, e => this.revision === rev && (this.dialog.querySelector('#friends').innerHTML = '<p class="fine">' + encode(e.message) + '</p>'));
+  }
+
+  async findPlayers(form) {
+    const list = this.dialog.querySelector('#found'), err = this.dialog.querySelector('.error'), rev = this.revision;
+    err.textContent = '';
+    try {
+      const d = await call('search', undefined, { q: new FormData(form).get('q') });
+      if (this.revision === rev) list.innerHTML = d.players.length ? d.players.map(person).join('') : '<p class="fine">No player names start with that.</p>';
+    } catch (e) {
+      if (this.revision === rev) err.textContent = e.message;
+    }
+  }
+
+  async profile(name) {
+    let p;
+    try {
+      p = await call('profile', undefined, { name });
+    } catch (e) {
+      return this.message(e.message, 3000);
+    }
+    this.viewing = p.name;
+    const peak = p.peak ? STAGES[p.peak.level - 1] : null;
+    const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+    const pick = (kind, label) => `<label class="outline">${label}<input type="file" accept="image/*" data-kind="${kind}" hidden></label>`;
+    const signed = !!this.me?.profile;
+    const actions = p.mine
+      ? pick('avatar', p.avatar ? 'Change picture' : 'Add picture') + pick('banner', p.banner ? 'Change background' : 'Add background') + (p.avatar ? buttons('drop-avatar', 'Remove picture') : '') + (p.banner ? buttons('drop-banner', 'Remove background') : '')
+      : signed ? buttons(p.friend ? 'unfriend' : 'befriend', p.friend ? 'Remove friend' : 'Add friend', p.friend ? 'outline' : 'gold') : buttons('account', 'Sign in to add friends', 'outline');
+    this.frame('profile', encode(p.name), `
+      <div class="profile-top">${p.banner ? `<img class="banner" src="${encode(p.banner)}" alt="">` : '<div class="banner"></div>'}${face(p.avatar, 'big')}</div>
+      <dl class="peak">${stat('Peak speed', p.peak ? p.peak.wpm + ' WPM' : '—')}${stat('Peak level', peak ? 'Level ' + peak.numeral + ' · ' + peak.name : '—')}
+        ${stat('Furthest run', p.furthest ? 'Level ' + STAGES[p.furthest - 1].numeral : '—')}${stat('Best run', p.best ? format(p.best) : '—')}</dl>
+      <p class="fine">${p.peak ? 'Peak is the fastest ranked arena on the all-time board.' : 'Ranked runs appear here once played.'} Playing since ${new Date(p.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}.</p>
+      <div class="error" role="alert"></div>
+      <div class="actions">${actions}${buttons('players', 'All players', 'link')}</div>`, p.mine ? 'Your profile' : 'Player profile');
+  }
+
+  async befriend(add) {
+    try {
+      await call('friend', { name: this.viewing, add });
+      this.message(add ? this.viewing + ' added to your friends.' : this.viewing + ' removed from your friends.', 2200);
+      await this.profile(this.viewing);
+    } catch (e) {
+      this.message(e.message, 3000);
+    }
+  }
+
+  async setPicture(kind, file) {
+    const err = this.dialog.querySelector('.error');
+    try {
+      if (err) err.textContent = file ? 'Uploading…' : '';
+      await call('picture', { kind, image: file ? await shrink(file, kind) : null });
+      await this.profile(this.viewing);
+    } catch (e) {
+      if (err?.isConnected) err.textContent = e.message;
+    }
+  }
+
+  async shareCard() {
+    const blob = await cardBlob(lossCard(this.game, this.me?.profile?.name));
+    if (this.cardUrl) URL.revokeObjectURL(this.cardUrl);
+    this.cardUrl = URL.createObjectURL(blob);
+    this.cardFile = new File([blob], 'glyph-last-stand.jpg', { type: 'image/jpeg' });
+    this.frame('card', 'Share your last stand', `<img class="card-preview" src="${this.cardUrl}" alt="Your run: the arena where you fell, your words per minute, accuracy and score.">
+      <div class="actions">${buttons('card-share', 'Share', 'gold')}${buttons('card-save', 'Save image', 'outline')}</div>`, 'Glyph');
+  }
+
+  async sendCard(share) {
+    const text = shareText(this.game);
+    if (share && navigator.canShare?.({ files: [this.cardFile] })) return navigator.share({ files: [this.cardFile], text }).catch(() => {});
+    // No file sharing here (most desktops): save the picture and copy the caption.
+    const a = document.createElement('a');
+    a.href = this.cardUrl;
+    a.download = this.cardFile.name;
+    a.click();
+    if (share) navigator.clipboard?.writeText(text).then(() => this.message('Image saved and caption copied. Post them anywhere.', 3200), () => {});
+  }
+
   rankedBrief() {
-    this.frame('account', 'Ranked run', `
-      <p>Ten 60-second arenas, each harder than the last. Defeat each guardian before time runs out. Everyone starts with the same daily challenge on Arcanist difficulty.</p>
+    const day = this.me.day, left = untilReset(), streak = this.game.book.streak;
+    const going = streak && (streak.day === day || Date.parse(day) - Date.parse(streak.day) === 86400000) ? streak.count : 0;
+    this.frame('account', 'Daily challenge #' + dailyNumber(day), `
+      <p>Everyone in the world plays the same ten arenas today, each harder than the last. Your best run counts on today’s board. A new challenge starts in ${Math.floor(left / 3600000)}h ${Math.floor(left / 60000) % 60}m.</p>
+      ${going ? `<p><strong>🔥 ${going}-day streak.</strong> ${streak.day === day ? 'Today’s run is in.' : 'Play today to keep it going.'}</p>` : ''}
       <p><strong>Type a monster’s word to strike.</strong> Hit the guardian to interrupt its charged attack.</p>
       <p class="fine">Pausing or switching tabs turns the current arena into practice. ${note}</p>
       <div class="actions">${buttons('submit-ranked', 'Enter arena', 'gold', 'swords')}${buttons('practice', 'Practice first', 'outline')}</div>`, encode(this.me.profile.name));

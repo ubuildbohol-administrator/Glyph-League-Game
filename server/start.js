@@ -67,7 +67,7 @@ export function portable(db, origin = '') {
       answer = report(err);
     }
     res.writeHead(answer.status, {
-      'Content-Security-Policy': "default-src 'self'; base-uri 'none'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; connect-src 'self'",
+      'Content-Security-Policy': "default-src 'self'; base-uri 'none'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       ...Object.fromEntries(answer.headers)

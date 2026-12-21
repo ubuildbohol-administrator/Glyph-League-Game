@@ -275,7 +275,7 @@ export function drawMonster(p, u, x, y, w, o = {}) {
   // Give guardians priority over minion poses. Movement and aiming still
   // follow the live simulation, even while a cached pose is on screen.
   const cadence = u.guardian ? [4,3,2] : [4,4,3];
-  const hold = o.bake ? cadence[p.detail ?? 2] : 1,
+  const hold = o.bake ? cadence[p.detail ?? 2] + (p.pace || 0) : 1,
     b = u.baked;
   // Counted in frames, so a slow device reuses just as often; a long gap (pause, tab switch) redraws.
   if (hold > 1 && b && b.hold === hold && (o.flash || 0) === b.flash && ++b.uses < hold && Math.abs(p.clock - b.clock) < .15 && Math.abs(b.w - w) < w * .04) {
@@ -314,7 +314,8 @@ function bake(p, u, x, y, w, o, hold) {
   } finally {
     p.c = main;
   }
-  Object.assign(b, { uses: b.hold ? 0 : stagger++ % hold, hold, clock: p.clock, flash: o.flash || 0, w, x, y, ox, oy, W: b.canvas.width / k, H: b.canvas.height / k, at: look.at, look });
+  // A new or changed cadence takes the next stagger slot, so walkers never all redraw on one frame.
+  Object.assign(b, { uses: b.hold === hold ? 0 : stagger++ % hold, hold, clock: p.clock, flash: o.flash || 0, w, x, y, ox, oy, W: b.canvas.width / k, H: b.canvas.height / k, at: look.at, look });
   main.drawImage(b.canvas, x - ox, y - oy, b.W, b.H);
   glint(p, look, 0, 0);
   return look.at;

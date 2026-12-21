@@ -1,5 +1,6 @@
 import { Expedition, schools } from '../engine/expedition.js';
-import { journal, record } from './records.js';
+import { journal, record, shareText } from './records.js';
+import { snapshot } from './card.js';
 import { advanceCast, drawCast } from './animations/cinematic.js';
 import { Screens } from './screens.js';
 import { Orchestra } from './audio.js';
@@ -66,6 +67,11 @@ export class Game extends Screens {
   }
 
   change(screen) {
+    // The first outro frame is the arena without the HUD: keep it for the loss card.
+    if (screen === 'outro') {
+      this.lastFrame = null;
+      this.wantShot = this.run?.state === 'lost';
+    }
     this.screen = screen;
     this.since = 0;
     this.hover = '';
@@ -89,6 +95,19 @@ export class Game extends Screens {
     this.introTime = this.opts.low ? 1.36 : 2.54;
     this.change('intro');
     this.sound.cue('enter');
+  }
+
+  // Practice paces itself to the player: slower waves for slower typists, quicker ones for fast typists.
+  // Ranked, duels and races keep the fixed pace so scores compare fairly.
+  adapt(dt) {
+    const r = this.run;
+    if (!r || this.ranked || this.duel || this.race || this.passive) return;
+    r.base ??= r.diff;
+    const s = r.stats();
+    if (s.words < 3 || s.time < 8) return;
+    const want = clamp(55 / Math.max(s.wpm, 20), .8, 1.6);
+    r.assist = (r.assist ?? 1) + (want - (r.assist ?? 1)) * Math.min(1, dt * .25);
+    r.diff = { ...r.base, pace: r.base.pace * r.assist, travel: r.base.travel * r.assist };
   }
 
   practice(level = 0, mode = this.opts.mode, variant = 'Classic', school = 0, race = null) {
@@ -259,7 +278,18 @@ export class Game extends Screens {
         if (this.race) return this.practice(this.race.level, 1, 'Expedition', this.race.school, this.race);
         this.resetEffects();
         this.run.retry();
-        return this.startArena();
+        this.startArena();
+        // The player knows this arena already: a short gate straight back in.
+        this.introTime = Math.min(this.introTime, 1.1);
+        return;
+      case 'share-result': {
+        if (this.run.state === 'lost' && this.view?.shareCard) return this.view.shareCard();
+        const text = shareText(this);
+        const copy = () => navigator.clipboard?.writeText(text).then(() => this.view?.message('Result copied. Paste it anywhere.'));
+        // A cancelled share sheet rejects; that is not an error worth showing.
+        (navigator.share ? navigator.share({ text }).catch(() => {}) : copy())?.catch?.(() => this.view?.message('Could not copy the result.'));
+        return;
+      }
       case 'next':
         if (this.ranked) return this.playRanked(true);
         this.resetEffects();
@@ -315,7 +345,7 @@ export class Game extends Screens {
         break;
       case 'graphics':
         this.opts.graphics = (this.opts.graphics + 1) % 3;
-        this.detail = [1, 2, 0][this.opts.graphics];
+        this.detail = 2;
         this.view.resize();
         this.save();
         this.view.options();
@@ -385,12 +415,19 @@ export class Game extends Screens {
         if (key === 'b') this.choose('book');
         if (key === 's') this.choose('options');
         break;
+      case 'outro':
+        // R goes straight back into a lost practice arena; Enter skips to the results. Keys typed
+        // in the instant of the loss are ignored.
+        if (this.since < .4 || this.duel) break;
+        if (key === 'r' && this.run.state === 'lost' && !this.ranked) this.choose('retry');
+        else if (key === 'enter' || key === 'r') this.change('result');
+        break;
       case 'result':
         if (this.run.state === 'clear') {
           if (key === 'arrowleft' || key === 'arrowright') this.selected = (this.selected + (key === 'arrowleft' ? 2 : 1)) % 3;
           if (/^[1-3]$/.test(key)) this.selected = +key - 1;
           if (key === 'enter') this.choose('next');
-        } else if (key === 'enter') this.choose(this.ranked ? 'ranked' : this.run.state === 'lost' ? 'retry' : 'start');
+        } else if (key === 'enter' || key === 'r') this.choose(this.ranked ? 'ranked' : this.run.state === 'lost' ? 'retry' : 'start');
         if (key === 'escape') this.choose('home');
         if (key === 'l') this.choose('board');
         break;
@@ -441,6 +478,7 @@ export class Game extends Screens {
       if (this.since >= this.introTime) this.change('play');
     } else if (this.screen === 'play') {
       dt = advanceCast(this,dt);
+      this.adapt(dt);
       if (this.cinema && !this.cinema.compact && !dt) {
         this.sound.update(this.screen, run.level, run.king && !run.fallen);
         return;
@@ -507,6 +545,10 @@ export class Game extends Screens {
         break;
       case 'outro':
         this.drawStage(this.opts.low ? 1 : 1 + clamp(this.since) * .1);
+        if (this.wantShot) {
+          this.lastFrame = snapshot(this.canvas);
+          this.wantShot = false;
+        }
         this.fade(clamp((this.since - .4) * 1.24) * .78, () => this.rect(0, 0, 1600, 900, '#071220'));
         break;
       case 'result':

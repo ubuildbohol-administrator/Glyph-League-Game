@@ -36,3 +36,17 @@ export const standings = sqliteTable('standings', {
   primaryKey({columns:[t.player,t.period,t.stage]}),
   index('by_board').on(t.period,t.stage,t.score,t.accuracy,t.wpm,t.earned)
 ]);
+
+// Profile pictures, stored inline as small JPEG or WebP data URLs.
+export const profiles = sqliteTable('profiles', {
+  player: text().primaryKey().references(() => players.id, {onDelete: 'cascade'}),
+  avatar: text(),
+  banner: text(),
+});
+
+// One-way friends lists (adding someone needs no acceptance).
+export const friends = sqliteTable('friends', {
+  player: text().notNull().references(() => players.id, {onDelete: 'cascade'}),
+  friend: text().notNull().references(() => players.id, {onDelete: 'cascade'}),
+  since: integer().notNull(),
+}, t => [primaryKey({columns:[t.player,t.friend]})]);

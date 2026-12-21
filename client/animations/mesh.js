@@ -168,6 +168,8 @@ export function render(p, parts, o) {
   const at = q => project(cam(q));
   const faces = [];
   const detail = p.detail ?? 2;
+  // Face sizes are compared in real pixels, so a lower resolution skips texture and facets too small to see.
+  const m = c.getTransform(), px = m.a * m.a + m.b * m.b;
   for (const [m, T, sk] of parts) {
     const v = m.v.map(T);
     const camera = o.shatter ? null : pitch ? v.map(cam) : v;
@@ -186,7 +188,7 @@ export function render(p, parts, o) {
         area += screen[j][0]*screen[i][1]-screen[i][0]*screen[j][1];
       }
       area = Math.abs(area)*.5;
-      if (area < (detail > 1 ? .65 : 1)) continue;
+      if (area * px < (detail > 1 ? 1 : 1.6)) continue;
       faces.push({ area, screen, view: !pitch ? pts : camera ? f.i.map(k => camera[k]) : pts.map(cam), world: pts, c: tint || f.c, art: !!tint, e: f.e, uv: detail && o.skin && sk && f.i.map(k => sk.uv[k]) });
     }
   }
@@ -253,7 +255,7 @@ export function render(p, parts, o) {
     // The outline hides hairline seams between faces; at lower detail it is the first thing to go.
     if (detail > 1) c.stroke();
     // The painted texture only where a face is big enough on screen to show it; the art colour covers the rest.
-    if (f.uv && f.area > (o.texel ?? 40) * (detail > 1 ? 1 : 5)) {
+    if (f.uv && f.area * px > (o.texel ?? 40) * 1.56 * (detail > 1 ? 1 : 5)) {
       // A skinned face: the painting over the flat colour, then the same light, glow and flashes laid on top.
       for (let k = 1; k < s.length - 1; k++) paint(c, o.skin, [s[0], s[k], s[k + 1]], [f.uv[0], f.uv[k], f.uv[k + 1]]);
       const veil = [['4,2,10', clamp(.6 * (1 - lit) + (1 - fog) * .7 - spec, 0, .85)], [hot.join(), g * .8], [CHAR.join(), o.char || 0], ['255,255,255', o.flash || 0]];

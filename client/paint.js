@@ -37,7 +37,8 @@ const GLYPHS = {
   keyboard: 'M-14-8H14V8H-14ZM-10-3H-9M-5-3H-4M0-3H1M5-3H6M10-3H11M-6 3H6',
   settings: 'M-12-6H0M6-6H12M-12 6H-6M0 6H12M6-6A3 3 0 1 1 0-6A3 3 0 1 1 6-6M0 6A3 3 0 1 1-6 6A3 3 0 1 1 0 6',
   retry: 'M-11-2A11 11 0 1 1-10 6M-12-10L-11-2L-3-3',
-  tick: 'M-11 0L-3 8L12-9'
+  tick: 'M-11 0L-3 8L12-9',
+  share: 'M0-12V4M-6-6L0-12L6-6M-10 0V10H10V0'
 };
 const ICONS = {};
 const WIDTHS = new Map();

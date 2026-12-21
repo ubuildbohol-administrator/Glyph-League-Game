@@ -77,6 +77,19 @@ create table if not exists duels (
   updated bigint not null
 );
 
+-- Profile pictures and one-way friends lists.
+create table if not exists profiles (
+  player text primary key references players(id) on delete cascade,
+  avatar text,
+  banner text
+);
+create table if not exists friends (
+  player text not null references players(id) on delete cascade,
+  friend text not null references players(id) on delete cascade,
+  since bigint not null,
+  primary key (player, friend)
+);
+
 -- Only the game server (which connects as the database owner) may touch these tables.
 -- With RLS on and no policies, Supabase's public anon/authenticated API keys can read nothing,
 -- so emails, password hashes and session digests never leak through the REST API.
@@ -86,3 +99,5 @@ alter table standings enable row level security;
 alter table credentials enable row level security;
 alter table sessions enable row level security;
 alter table duels enable row level security;
+alter table profiles enable row level security;
+alter table friends enable row level security;

@@ -35,16 +35,23 @@ export function mount() {
     cost = 0,
     changed = 0,
     interval = 0,
-    cap = 2,
-    capUntil = 0;
+    q = 0,
+    floor = 0,
+    floorUntil = 0;
+  // Every effect always draws. Slower devices get a lower resolution first, then monsters
+  // hold each 3D pose a frame or two longer (they still move every frame).
+  const STEPS = [[1, 0], [.85, 0], [.7, 0], [.6, 1], [.5, 2]];
   assets().then(images => {
     if (controller.signal.aborted) return;
     game = new Game(canvas, images);
-    game.detail = [1, 2, 0][game.opts.graphics];
+    game.detail = 2;
+    // Auto starts at 70% resolution and climbs once frames have room, so no stage opens with a stutter.
+    q = [2, 0, 3][game.opts.graphics];
     function resize() {
       const rect = canvas.getBoundingClientRect();
-      // Cap pixel fill per tier independently of the physical device scale.
-      const scale = Math.max(.5, Math.min([.7, 1, 1.25][game.detail], Math.max(rect.width / 1600, rect.height / 900) * window.devicePixelRatio));
+      const native = Math.min(1.25, Math.max(rect.width / 1600, rect.height / 900) * window.devicePixelRatio);
+      const scale = Math.max(.4, native * STEPS[q][0]);
+      game.pace = STEPS[q][1];
       const w = Math.round(1600 * scale),
         h = Math.round(900 * scale);
       if (canvas.width !== w || canvas.height !== h) {
@@ -99,25 +106,25 @@ export function mount() {
         game.sound.ac?.suspend().catch(() => {});
       } else if (game.sound.ac) game.sound.wake();
     });
-    // Auto graphics: watch how long each frame takes to draw and step detail down before the game stutters,
+    // Auto graphics: watch how long each frame takes to draw and step quality down before the game stutters,
     // then back up once there has been room to spare for a while.
     function govern(ms, now, dt) {
-      const fixed = [null, 2, 0][game.opts.graphics];
-      if (fixed != null) return void (game.detail !== fixed && (game.detail = fixed, resize()));
+      const fixed = [null, 0, 3][game.opts.graphics];
+      if (fixed != null) return void (q !== fixed && (q = fixed, resize()));
       cost = cost ? cost * .9 + ms * .1 : ms;
       if (game.screen !== 'play') { interval = 0; return; }
       // Drawing may be queued by the GPU. Include missed animation frames.
       interval = interval * .9 + Math.min(dt * 1000, 65) * .1;
-      if (now > capUntil) cap = 2;
-      let next = game.detail;
-      if ((cost > 11 || interval > 24) && now - changed > 850 && next > 0) {
-        next--;
-        // Don't climb straight back to the level that just stuttered.
-        cap = next;
-        capUntil = now + 30000;
-      } else if (cost < 5 && interval < 18 && now - changed > 6000 && next < cap) next++;
-      if (next !== game.detail) {
-        game.detail = next;
+      if (now > floorUntil) floor = 0;
+      let next = q;
+      if ((cost > 11 || interval > 24) && now - changed > 850 && next < STEPS.length - 1) {
+        next++;
+        // Don't climb straight back to the step that just stuttered.
+        floor = next;
+        floorUntil = now + 30000;
+      } else if (cost < 5 && interval < 18 && now - changed > 6000 && next > floor) next--;
+      if (next !== q) {
+        q = next;
         changed = now;
         cost = interval = 0;
         resize();

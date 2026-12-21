@@ -1,4 +1,29 @@
+import { STAGES } from '../engine/catalog.js';
+
 const key = 'glyph.journal.v1';
+// Daily challenges are numbered from launch day, so #1 is the first daily seed.
+const LAUNCH = Date.UTC(2026, 11, 1);
+export const dailyNumber = day => Math.floor((Date.parse(day) - LAUNCH) / 86400000) + 1;
+export const untilReset = (now = Date.now()) => 86400000 - now % 86400000;
+
+// Consecutive UTC days with a ranked run.
+export function markStreak(book, day) {
+  const last = book.streak?.day;
+  if (last === day) return;
+  const before = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
+  book.streak = {day, count: last === before ? book.streak.count + 1 : 1};
+}
+
+// A spoiler-free result to paste anywhere: how far you got, one square per arena.
+export function shareText(game, origin = globalThis.location?.origin || '') {
+  const r = game.run, s = r.stats(), streak = game.book.streak;
+  const cells = STAGES.map((_, i) => i < r.level || (i === r.level && r.state !== 'lost') ? '🟩' : i === r.level ? '🟥' : '⬛').join('');
+  const head = game.ranked && game.ticket?.day
+    ? 'Glyph Daily #' + dailyNumber(game.ticket.day) + (streak?.day === game.ticket.day && streak.count > 1 ? ' · 🔥' + streak.count : '')
+    : 'Glyph · ' + (game.race?.period || 'Practice');
+  const line = 'Level ' + STAGES[r.level].numeral + ' · ' + r.score.toLocaleString('en-US') + ' pts · ' + s.wpm + ' WPM' + (s.accuracy == null ? '' : ' · ' + s.accuracy + '%');
+  return [head, line, cells, origin].filter(Boolean).join('\n');
+}
 export const skinHues = [0,210,100,40,245];
 export const styles = [
   ['Jade', '#79ffe1', 0], ['Amber', '#ffc35d', 0],
@@ -37,6 +62,7 @@ export function record(game) {
   const mode = game.race?.period || (game.duel ? 'Duel' : game.ranked ? 'Ranked' :
     r.endless ? 'Endless '+r.round : r.expedition ? 'Expedition' : 'Practice');
   if (!r.keys) return;
+  if (game.ranked && game.ticket?.day) markStreak(book, game.ticket.day);
   book.best = Math.max(book.best, score);
   book.chain = Math.max(book.chain, r.bestChain);
   if (r.state !== 'lost' && !book.arenas.includes(r.level)) book.arenas.push(r.level);

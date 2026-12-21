@@ -252,7 +252,7 @@ export function drawCast(g) {
   if (!s) return;
   // A stage-ending finale fades to dark itself and hands straight over to the results.
   const t=clamp(s.age/s.duration), alpha=ramp(t,0,.115)*(s.ending ? 1 : 1-ramp(t,.81,1));
-  const size=s.compact ? 416 : g.detail ? 1120 : 800;
+  const size=s.compact ? 416 : Math.max(640,Math.min(1120,g.canvas?.width || 1120));
   if (!g.castLayer || g.castLayer.c.canvas.width!==size) {
     const sheet=document.createElement('canvas');
     sheet.width=size; sheet.height=size*9/16;
